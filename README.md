@@ -24,7 +24,7 @@ git clone https://github.com/abeebola/herd-fleet.git && cd herd-fleet && ./boots
 `bootstrap.sh` asks which backend runs the orchestrator (`muse` or `pi`;
 `--orchestrator` skips the prompt, non-interactive runs default to `muse`),
 then installs the chosen backend if missing (`muse` via Meta's installer,
-`pi` via npm or its install script), installs herdr (Homebrew if present,
+`pi` via npm — needs node 22.19+), installs herdr (Homebrew if present,
 else `install.sh`), verifies the backend has a herdr detection manifest,
 installs the orchestrator doctrine into that backend (muse user skill, or
 pi skill link in `~/.agents/skills/`), and puts `bin/herd` on your `PATH`.
@@ -35,6 +35,9 @@ instructions instead of installing.
 What bootstrap cannot do for you: model auth. `muse` needs `muse login`
 (browser) or `META_API_KEY`; pi needs per-provider keys (e.g.
 `DEEPSEEK_API_KEY` — see `docs/providers.md`).
+
+Prerequisites: `curl`, and Python 3.11+ as `python3` (`herd` needs
+`tomllib`; macOS system Python 3.9 is too old — `brew install python`).
 
 ## Daily use
 

@@ -16,12 +16,17 @@ install_muse() {
 }
 
 install_pi() {
+  # NOTE: pi.dev/install.sh is deliberately NOT run from here: it needs
+  # node 22.19+ itself, needs a terminal, and interactively offers to
+  # migrate/uninstall pi installs it finds outside PATH (observed). The
+  # npm route below works headless; without node we fail with guidance.
   if have node && have npm; then
     echo "    installing pi via npm"
     npm install -g --ignore-scripts @earendil-works/pi-coding-agent
   else
-    echo "    installing pi via https://pi.dev/install.sh (no node/npm)"
-    curl -fsSL https://pi.dev/install.sh | sh
+    fail "pi needs node 22.19+ and npm to install.
+    Install node first (https://nodejs.org or 'brew install node'), then
+    re-run — or install pi by hand: curl -fsSL https://pi.dev/install.sh | sh"
   fi
 }
 usage() {
@@ -60,6 +65,13 @@ case "$ORCHESTRATOR" in
   *) fail "orchestrator must be muse or pi, got '$ORCHESTRATOR'" ;;
 esac
 echo "orchestrator backend: $ORCHESTRATOR"
+
+# herd needs Python 3.11+ (tomllib); system pythons are often older.
+python3 -c "import tomllib" 2>/dev/null \
+  || fail "python3 ($(command -v python3 || echo missing)) has no tomllib (needs 3.11+).
+    Install a modern Python first, then re-run:
+      macOS: brew install python
+      Debian/Ubuntu: sudo apt install python3"
 
 echo "==> 1/4 ensuring $ORCHESTRATOR is installed"
 if ! have "$ORCHESTRATOR"; then

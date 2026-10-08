@@ -91,19 +91,35 @@ def test_skill_description_fits_pi_cap():
 
 def test_bootstrap_install_wiring_present():
     # Both backends must be auto-installable; the exact one-liners are
-    # the contract (verified against vendor sources).
+    # the contract (verified against vendor sources). pi installs via
+    # npm only: pi.dev/install.sh needs node + a terminal itself and
+    # interactively mutates installs outside PATH, so it stays a manual
+    # route, never an automatic one.
     text = BOOTSTRAP.read_text()
     assert "https://dev.meta.ai/install.sh" in text
     assert "npm install -g --ignore-scripts @earendil-works/pi-coding-agent" in text
-    assert "https://pi.dev/install.sh" in text
+    assert "node 22.19+" in text
+    assert "https://pi.dev/install.sh" in text  # manual guidance only
+    assert "installing pi via https://pi.dev" not in text
     assert "HERD_FLEET_NO_INSTALL" in text
+
+
+def test_bootstrap_python_preflight_present():
+    # herd imports tomllib (3.11+); bootstrap must fail fast with a fix
+    # instead of dying later with a confusing herd error.
+    text = BOOTSTRAP.read_text()
+    assert "import tomllib" in text
+    assert "brew install python" in text
 
 
 def test_bootstrap_no_install_hatch_fails_with_guidance():
     # Offline-safe: hide all backends, forbid installing, expect the
     # manual instructions (not a network attempt, not a bare failure).
     import os
-    env = dict(os.environ, PATH="/usr/bin:/bin", HERD_FLEET_NO_INSTALL="1")
+    import sys
+    bindir = str(Path(sys.executable).parent)
+    env = dict(os.environ, PATH=f"{bindir}:/usr/bin:/bin",
+               HERD_FLEET_NO_INSTALL="1")
     r = subprocess.run(
         [str(BOOTSTRAP), "--orchestrator", "muse"],
         capture_output=True, text=True, env=env,
