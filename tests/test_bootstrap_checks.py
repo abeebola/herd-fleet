@@ -1,17 +1,22 @@
 """Focused regression tests for bootstrap.sh checks (herd-fleet local).
 
-Covers two real bootstrap failures fixed during development:
+Covers real bootstrap failures fixed during development plus the
+multi-backend selection surface:
 1. `herd` prints usage but exits 2, so a naive `herd | grep` check fails
    under `set -o pipefail` — the `|| true` guard is load-bearing.
 2. `muse skills install` refuses a reinstall without `--force`, breaking
    bootstrap idempotency.
+3. `--orchestrator` must accept muse|pi and reject anything else.
+4. The skill description must fit pi's 1024-char frontmatter cap.
 """
+import re
 import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 HERD = REPO / "bin" / "herd"
 BOOTSTRAP = REPO / "bootstrap.sh"
+SKILL = REPO / "skills" / "herdr-fleet" / "SKILL.md"
 
 
 def run_bash(script):
@@ -45,3 +50,40 @@ def test_skills_install_uses_force_for_idempotency():
 def test_bootstrap_bash_syntax():
     r = subprocess.run(["bash", "-n", str(BOOTSTRAP)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_bootstrap_help():
+    r = subprocess.run([str(BOOTSTRAP), "--help"], capture_output=True, text=True)
+    assert r.returncode == 0
+    assert "--orchestrator muse|pi" in r.stdout
+
+
+def test_bootstrap_rejects_bad_orchestrator():
+    r = subprocess.run(
+        [str(BOOTSTRAP), "--orchestrator", "bogus"],
+        capture_output=True, text=True,
+    )
+    assert r.returncode != 0
+    assert "must be muse or pi" in r.stderr
+
+
+def test_bootstrap_rejects_unknown_arg():
+    r = subprocess.run(
+        [str(BOOTSTRAP), "--bogus"], capture_output=True, text=True,
+    )
+    assert r.returncode != 0
+
+
+def test_pi_skill_install_path_present():
+    # The pi backend installs via ~/.agents/skills symlink (verified pi
+    # discovery location); the script must wire it, not just muse.
+    text = BOOTSTRAP.read_text()
+    assert ".agents/skills" in text
+    assert "muse skills install" in text
+
+
+def test_skill_description_fits_pi_cap():
+    text = SKILL.read_text()
+    m = re.search(r'^description:\s*"(.*)"\s*$', text, re.M)
+    assert m, "no description frontmatter found"
+    assert len(m.group(1)) <= 1024, len(m.group(1))

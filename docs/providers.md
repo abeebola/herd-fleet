@@ -3,8 +3,9 @@
 Lanes are provider-agnostic. `KIND_ARGS` in `bin/herd` maps a herdr agent
 kind to the launch flags for that lane; anything herdr detects
 (`herdr agent start --help` lists the kinds) can be rostered. The
-orchestrator itself runs on `muse` in v1; lane providers are independent
-of that choice.
+orchestrator backend is itself selectable (`muse` or `pi`) at bootstrap;
+the doctrine ships one neutral core plus per-backend notes, and lane
+providers stay independent of that choice.
 
 | Route | Status | Notes |
 |---|---|---|

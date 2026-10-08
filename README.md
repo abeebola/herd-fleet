@@ -8,7 +8,8 @@ Lanes are provider-agnostic: the `KIND_ARGS` roster in `bin/herd` decides
 which agent CLI each lane runs. `muse` is the first verified provider;
 `claude`/`codex`/`pi` entries are inherited from upstream; DeepSeek, GLM
 and others join via provider/model routes — see `docs/providers.md` for
-the roster and its status. The v1 orchestrator itself runs on `muse`.
+the roster and its status. The orchestrator itself runs on either backend
+(`muse` or `pi`) — chosen at bootstrap.
 
 Stack: [herdr](https://herdr.dev) (terminal runtime, one Rust binary) +
 the lane doctrine adapted from
@@ -20,13 +21,16 @@ the lane doctrine adapted from
 git clone https://github.com/abeebola/herd-fleet.git && cd herd-fleet && ./bootstrap.sh
 ```
 
-`bootstrap.sh` installs herdr (Homebrew if present, else `install.sh`),
-verifies `muse` is on `PATH` with a herdr detection manifest, installs the
-orchestrator doctrine as a user skill, and puts `bin/herd` on your `PATH`.
-Re-run it on any new machine — that is the whole port.
+`bootstrap.sh` asks which backend runs the orchestrator (`muse` or `pi`;
+`--orchestrator` skips the prompt, non-interactive runs default to `muse`),
+then installs herdr (Homebrew if present, else `install.sh`), verifies the
+chosen backend is on `PATH` with a herdr detection manifest, installs the
+orchestrator doctrine into that backend (muse user skill, or pi skill link
+in `~/.agents/skills/`), and puts `bin/herd` on your `PATH`. Re-run it on
+any new machine — that is the whole port.
 
-Prerequisite it does not install: `muse` itself (orchestrator backend in
-v1; lane providers are independent of it).
+Prerequisites it does not install: the backends themselves (`muse` and/or
+`pi`) and model auth (e.g. `DEEPSEEK_API_KEY` — see `docs/providers.md`).
 
 ## Daily use
 

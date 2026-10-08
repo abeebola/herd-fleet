@@ -1,22 +1,24 @@
 ---
 name: herdr-fleet
-description: "Master-orchestrator workflow for herdr with multi-provider lanes (muse verified first; claude/codex/pi inherited; DeepSeek/GLM via provider routes). Fire when inside a herdr pane (HERDR_ENV=1) and the captain hands over a spec, feature, or read-only evaluation to orchestrate."
+description: "Master-orchestrator workflow for herdr with multi-provider lanes (muse and pi/DeepSeek verified; claude/codex inherited). Fire when inside a herdr pane (HERDR_ENV=1) and the captain hands over a spec, feature, or read-only evaluation to orchestrate."
 ---
 
 # Herdr Fleet Orchestration
 
 Precondition: `test "${HERDR_ENV:-}" = 1` — otherwise say so and stop.
 
-All lane plumbing is one tool: `herd` (on PATH via the herd-fleet
-bootstrap, `~/.local/bin/herd`) — every command below is `herd <verb>`.
-Run it from the project directory (or set `HERD_PROJECT`); it keeps a
-ledger in `<project>/.herd/ledger.json`.
+This session is the orchestrator. It runs on one backend (muse or pi —
+see Backend notes); lanes run on any verified roster kind. All lane
+plumbing is one tool: `herd` (on PATH via the herd-fleet bootstrap,
+`~/.local/bin/herd`) — every command below is `herd <verb>`. Run it from
+the project directory (or set `HERD_PROJECT`); it keeps a ledger in
+`<project>/.herd/ledger.json`.
 
 Preflight once per session:
 
 - `herdr integration status --outdated-only` — update anything listed
-  (matters once claude/codex lanes join the fleet; muse lanes need no
-  integration: Muse Code reports its own state to herdr).
+  (backends that report their own state — muse, pi — need no integration;
+  screen-read backends do).
 - **Find the project first.** If the cwd holds no `.herd/` and no spec and
   the brief carries no absolute path, locate the project, then
   `export HERD_PROJECT=<abs>` and run every `herd` command from there.
@@ -37,23 +39,18 @@ captain zooms into ops only by choice.
 
 | lane name | kind | takes |
 | --- | --- | --- |
-| (this session, ops) | muse | routing, triage, status. NEVER implements, reviews, slices or designs seams |
-| `impl-owner[-<name>]` | muse (`--reasoning-effort high`) | default owner: holds the whole spec — architecture, integration, acceptance — spawns peers for what it won't hold. The owner typing well-specified code itself is a routing smell |
-| `impl-peer[-<name>]` | muse (`--reasoning-effort high`) | scoped chunks the owner hands off |
-| `frontend[-<name>]` | muse (`--reasoning-effort high`) | design code / frontend ONLY, any platform — never backend or review |
-| `review[-<name>]` | muse (`--reasoning-effort high`) | THE code reviewer — a different lane than the implementer, never its own work |
-| `review-ui` | muse (`--reasoning-effort high`) | reviews frontend work by DRIVING it — real browser or simulator, never a text-only diff |
-| `scout-*` sub-lanes | muse (`--reasoning-effort low`) | search, recon, read-only fan-out (low is the floor for recon) |
+| (this session, ops) | this session's backend | routing, triage, status. NEVER implements, reviews, slices or designs seams |
+| `impl-owner[-<name>]` | any verified roster kind, high tier | default owner: holds the whole spec — architecture, integration, acceptance — spawns peers for what it won't hold. The owner typing well-specified code itself is a routing smell |
+| `impl-peer[-<name>]` | any verified roster kind, high tier | scoped chunks the owner hands off |
+| `frontend[-<name>]` | any verified roster kind, high tier | design code / frontend ONLY, any platform — never backend or review |
+| `review[-<name>]` | any verified roster kind, high tier | THE code reviewer — a different lane than the implementer, never its own work |
+| `review-ui` | any verified roster kind, high tier | reviews frontend work by DRIVING it — real browser or simulator, never a text-only diff |
+| `scout-*` sub-lanes | any verified roster kind, low tier | search, recon, read-only fan-out (low is the floor for recon) |
 
-Tiers ride `--reasoning-effort` (verified values:
-`none minimal low medium high xhigh max ultra`; default `high`).
+Tiers ride each backend's native effort flags — see Backend notes.
 Owner/peers/reviewers run high; scouts run low. The roster extends via
-`KIND_ARGS` (`claude`/`codex`/`pi` inherited from upstream; DeepSeek/GLM
-via provider/model routes — `docs/providers.md` in herd-fleet tracks what
-is verified). Prefer verified kinds for load-bearing lanes. Cross-model
-review arrives with the second verified provider; until then, lane
-independence (reviewer ≠ implementer lane, never sibling work in the same
-task) is the substitute.
+`KIND_ARGS` — `docs/providers.md` in herd-fleet tracks what is verified.
+Prefer verified kinds for load-bearing lanes.
 
 **Delegation = herd panes.** A lane that needs help spawns a herd sub-lane
 and delegates as much as it wants — every helper is an observable pane.
@@ -63,6 +60,25 @@ under it (`impl-owner-ui-1`) and are that lane's to watch, review-route,
 and tear down — the orchestrator sees only the parent's report. Sub-lane
 `--cwd` is the project root or a worktree, never a subdirectory (nested
 `.herd/` = forked ledger, unledgered lane; spawn warns).
+
+## Backend notes
+
+**muse.** Tiers: `--reasoning-effort low|high` (full range: none minimal
+low medium high xhigh max ultra; default high). Trust/approvals:
+`--trust-workspace` (required — without it the lane blocks on a trust
+dialog), `--disable-approval` (drop it to fail closed on approval
+dialogs). Transcript fallback: `muse export`. Skill install:
+`muse skills install --scope user` (bootstrap does this).
+
+**pi.** Models: `--model provider/id`, provider inferred from the prefix
+(verified: `--model deepseek/deepseek-flash`); thinking: `--thinking
+off|minimal|low|medium|high|xhigh|max`; trust: `--approve`. Auth rides
+env vars (`DEEPSEEK_API_KEY`, …) or `~/.pi/agent/auth.json` (`"key":
+"!command"` for keychain-backed keys — never a literal key in a file).
+Transcript fallback: the lane's session file, or ask the lane to write
+its report to a file. Skill install: symlink this skill dir into
+`~/.agents/skills/` (bootstrap does this); force-load mid-session with
+`/skill:herdr-fleet`.
 
 ## Spawning
 
@@ -79,8 +95,8 @@ mode keeps lane output in scrollback so the report token surfaces
 (verified). Workers are visible interactive
 panes the captain can watch and interrupt. Extra native args go after `--`.
 
-Confirm the muse session banner after any restart — herdr can restore a
-default; fix in place rather than respawning.
+Confirm the lane's session banner after any restart — herdr can restore a
+default backend/model; fix in place rather than respawning.
 
 Spawn lazily on first task; `herd spawn` is idempotent — a live same-kind
 lane is adopted (also the resume path). Each lane gets its own tab;
@@ -90,7 +106,7 @@ lane is adopted (also the resume path). Each lane gets its own tab;
 ## Lane lifecycle (the whole loop)
 
 ```text
-herd spawn <lane> --kind <muse|claude|codex|pi> [--worktree] [--cwd DIR] [--profile NAME] [--no-nudge] [-- extra-args]
+herd spawn <lane> --kind <muse|claude|codex|pi> [--model provider/id] [--worktree] [--cwd DIR] [--profile NAME] [--no-nudge] [-- extra-args]
 herd send  <lane> --file prompt.md [--state implementing]   # or inline text / stdin
 herd watch <lane> [--text] --timeout 1200                 # implementing lane
 herd watch --any <lane> <lane> ... [--text] --timeout 600  # first lane wins; reviews ~600s
@@ -139,18 +155,19 @@ carries `agent_status` and `advanced`: `advanced:true` = the lane is still
 moving — re-arm the watch, don't escalate. Size fix-round timeouts to the
 handback: 8+ findings or an engine rewrite → `--timeout 3600`.
 
-First-run verification item: the REPORT-END lone-line token was proven
-with claude/codex/pi lanes upstream; confirm on the first live muse lane
-that the token surfaces in scrollback (muse TUI rendering could hide it —
-if so, fall back to `muse export` transcript reads for that lane).
+New-backend check: the REPORT-END lone-line token is proven on muse and
+pi/DeepSeek lanes; on the first live lane of any other backend, confirm
+the token surfaces in scrollback — if the TUI hides it, fall back to that
+backend's transcript read (see Backend notes).
 
 Every worker prompt carries:
 
 - the whole spec with product-level acceptance (owner), or the chunk the
   owner handed off (peer) — never a method; lanes delegate per the rule
   above and own their lifecycle;
-- "For exploration/search subagents use `--reasoning-effort low` — the
-  floor tier; keep your own tier for reasoning and synthesis."
+- "For exploration/search subagents use your backend's low tier (see
+  Backend notes) — the floor; keep your own tier for reasoning and
+  synthesis."
 
 (Report-footer and sentinel are herd's job — don't add your own.)
 
@@ -213,12 +230,13 @@ for native.
 - Owner reports done (its peers are its own to gate) → ONE review pass
   over the combined diff by a `review-*` lane that implemented none of it.
   **Never review a peer's chunk alone** — the whole spec at once is what
-  gives the reviewer blast-radius judgment for cuts. Single-vendor v1:
-  lane independence substitutes for cross-model review until a second
-  provider joins the roster. Reviewers are tab lanes, no `--worktree` —
-  the branch diff is visible from the project repo. Adversarial:
-  refute-first, actionable findings only. Reviewer independence: a
-  reviewer never also gets its sibling implementer's work in the same task.
+  gives the reviewer blast-radius judgment for cuts. Cross-model: prefer a
+  reviewer on a different backend than the implementer (muse and
+  pi/DeepSeek both verified); at minimum, lane independence — a reviewer
+  never also gets its sibling implementer's work in the same task.
+  Reviewers are tab lanes, no `--worktree` — the branch diff is visible
+  from the project repo. Adversarial: refute-first, actionable findings
+  only.
 - frontend (usually the owner's peer) done → **reviewed before the
   captain ever sees it** by a `review-ui` lane armed with the spec — it
   DRIVES the real UI (browser for web, simulator for native): flows,
@@ -266,12 +284,12 @@ user-review / done / backlogged-findings), liveness, task. Keep current
 with `herd set <lane> state=<s> task=<one-liner>`.
 
 A fresh session resumes from the ledger: re-adopt live lanes with
-`herd spawn <lane> --kind <kind>` (idempotent), confirm each lane's muse
-session banner, re-attach a background `herd watch <lane> --resume` for
-every lane in implementing/review/fixing (tokens persist in the ledger,
-and consumed tokens return `already-reported`), and pick up the review
-obligations the states imply. Never re-send a slice a live lane already
-has.
+`herd spawn <lane> --kind <kind>` (idempotent), confirm each lane's
+session banner shows the expected backend/model, re-attach a background
+`herd watch <lane> --resume` for every lane in implementing/review/fixing
+(tokens persist in the ledger, and consumed tokens return
+`already-reported`), and pick up the review obligations the states imply.
+Never re-send a slice a live lane already has.
 
 ## Teardown
 
