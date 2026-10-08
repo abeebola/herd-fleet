@@ -87,3 +87,27 @@ def test_skill_description_fits_pi_cap():
     m = re.search(r'^description:\s*"(.*)"\s*$', text, re.M)
     assert m, "no description frontmatter found"
     assert len(m.group(1)) <= 1024, len(m.group(1))
+
+
+def test_bootstrap_install_wiring_present():
+    # Both backends must be auto-installable; the exact one-liners are
+    # the contract (verified against vendor sources).
+    text = BOOTSTRAP.read_text()
+    assert "https://dev.meta.ai/install.sh" in text
+    assert "npm install -g --ignore-scripts @earendil-works/pi-coding-agent" in text
+    assert "https://pi.dev/install.sh" in text
+    assert "HERD_FLEET_NO_INSTALL" in text
+
+
+def test_bootstrap_no_install_hatch_fails_with_guidance():
+    # Offline-safe: hide all backends, forbid installing, expect the
+    # manual instructions (not a network attempt, not a bare failure).
+    import os
+    env = dict(os.environ, PATH="/usr/bin:/bin", HERD_FLEET_NO_INSTALL="1")
+    r = subprocess.run(
+        [str(BOOTSTRAP), "--orchestrator", "muse"],
+        capture_output=True, text=True, env=env,
+    )
+    assert r.returncode != 0
+    assert "HERD_FLEET_NO_INSTALL is set" in r.stderr
+    assert "https://dev.meta.ai/install.sh" in r.stderr

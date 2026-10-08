@@ -9,6 +9,21 @@ SKILL_DIR="$REPO_DIR/skills/herdr-fleet"
 
 fail() { echo "bootstrap: $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
+
+install_muse() {
+  echo "    installing muse via https://dev.meta.ai/install.sh"
+  curl -fsSL https://dev.meta.ai/install.sh | bash
+}
+
+install_pi() {
+  if have node && have npm; then
+    echo "    installing pi via npm"
+    npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+  else
+    echo "    installing pi via https://pi.dev/install.sh (no node/npm)"
+    curl -fsSL https://pi.dev/install.sh | sh
+  fi
+}
 usage() {
   cat <<EOF
 Usage: ./bootstrap.sh [--orchestrator muse|pi]
@@ -46,10 +61,28 @@ case "$ORCHESTRATOR" in
 esac
 echo "orchestrator backend: $ORCHESTRATOR"
 
-echo "==> 1/4 checking for $ORCHESTRATOR (prerequisite, not installed here)"
-have "$ORCHESTRATOR" || fail "$ORCHESTRATOR not on PATH; install it first, then re-run."
+echo "==> 1/4 ensuring $ORCHESTRATOR is installed"
+if ! have "$ORCHESTRATOR"; then
+  if [ -n "${HERD_FLEET_NO_INSTALL:-}" ]; then
+    fail "$ORCHESTRATOR not on PATH and HERD_FLEET_NO_INSTALL is set.
+    Install it by hand, then re-run:
+      muse: curl -fsSL https://dev.meta.ai/install.sh | bash
+      pi:   npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+            (or: curl -fsSL https://pi.dev/install.sh | sh)"
+  fi
+  "install_$ORCHESTRATOR"
+  # Installers amend PATH for future shells; pick up this shell too.
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+  esac
+  hash -r 2>/dev/null || true
+fi
+have "$ORCHESTRATOR" || fail "$ORCHESTRATOR install did not land on PATH; re-run in a fresh shell."
 echo "    $(command -v "$ORCHESTRATOR")"
-if [ "$ORCHESTRATOR" = "pi" ]; then
+if [ "$ORCHESTRATOR" = "muse" ]; then
+  echo "    NOTE: first run needs 'muse login' (browser) or META_API_KEY"
+else
   echo "    NOTE: pi model auth (e.g. DEEPSEEK_API_KEY) is your job; see docs/providers.md"
 fi
 
