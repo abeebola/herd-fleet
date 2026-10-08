@@ -30,10 +30,10 @@ KIND_ARGS = {
     "codex": ["-m", "gpt-6-astra", "-c", 'model_reasoning_effort="high"',
               "-s", "workspace-write", "-a", "never", "--no-alt-screen"],
     # HERD-FLEET: upstream pinned the author's Kimi model here; the fleet
-    # default is neutral (model routes go via spawn extras, e.g.
-    # `herd spawn <lane> --kind pi -- --provider deepseek
-    # --model deepseek/deepseek-flash`). --tui-mode regular keeps lane
-    # output in scrollback so the report token surfaces (verified).
+    # default is neutral (model routes go via spawn-level --model, e.g.
+    # `herd spawn <lane> --kind pi --model deepseek/deepseek-flash`).
+    # --tui-mode regular keeps lane output in scrollback so the report
+    # token surfaces (verified).
     "pi": ["--approve", "--tui-mode", "regular"],
 }
 
@@ -525,6 +525,7 @@ def cmd_spawn(argv):
     baked = baked_flag_arity(kind) if kind else {}
     cwd, extra, use_worktree, profile = PROJECT, [], False, None
     no_nudge = False
+    spawn_model = None
     i = 1
     while i < len(argv):
         a = argv[i]
@@ -540,6 +541,14 @@ def cmd_spawn(argv):
             profile = argv[i + 1]; i += 2
         elif a == "--":
             extra = argv[i + 1:]; break
+        elif a == "--model" and kind == "pi" and "--model" not in baked:
+            # HERD-FLEET: pi bakes no --model (neutral roster), so a
+            # spawn-level --model becomes the lane's model route. Provider
+            # is inferred from the id prefix (verified), so no --provider
+            # flag is needed at this level; extras can still add one.
+            if i + 1 >= len(argv):
+                die("--model requires a value")
+            spawn_model = argv[i + 1]; i += 2
         elif a in baked:
             arity = baked[a]
             if arity and i + 1 >= len(argv):
@@ -595,6 +604,10 @@ def cmd_spawn(argv):
         print(json.dumps(out))
         return
     kargs = KIND_ARGS.get(kind, []) + list(extra)
+    if spawn_model is not None:
+        # Spawn-level route rides last, so it wins over extras (matching
+        # pi's own last-wins) and feeds the model verification below.
+        kargs += ["--model", spawn_model]
     target = None
     for attempt in range(2):
         target = _create_spawn_target(lane, cwd, use_worktree, env)

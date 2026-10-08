@@ -66,13 +66,35 @@ class SpawnHiccups(HerdBase):
         self.assertIn("ignoring duplicate pi launch flag --approve", err)
 
     def test_baked_flag_value_is_consumed_and_ignored(self):
+        # HERD-FLEET: re-targeted from pi to claude. Upstream pinned this
+        # test to pi's baked Kimi model; the fleet roster is neutral (no
+        # baked pi model), so the duplicate-ignore intent is now pinned to
+        # claude, which still bakes --model. See
+        # test_pi_spawn_level_model_becomes_route for the pi behavior.
         code, _, err = self.spawn(
-            ["lane", "--model", "not/the-baked-model", "--kind", "pi"])
+            ["lane", "--model", "not/the-baked-model", "--kind", "claude"])
         self.assertEqual(code, 0, err)
         call = self.start_call()
         self.assertEqual(call.count("--model"), 1)
-        self.assertIn("moonshotai/kimi-k3", call)
+        self.assertIn("claude-fable-5", call)
         self.assertNotIn("not/the-baked-model", call)
+
+    def test_pi_spawn_level_model_becomes_route(self):
+        # HERD-FLEET: pi bakes no --model, so spawn-level --model routes
+        # the lane (verified live against deepseek-flash) instead of
+        # erroring as an unknown arg.
+        with mock.patch.object(self.herd, "read_pane",
+                               lambda *_a, **_k: "DeepSeek Flash"):
+            code, out, err = self.spawn(
+                ["lane", "--model", "deepseek/deepseek-flash",
+                 "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertIn("deepseek/deepseek-flash", call)
+        result = json.loads(out)
+        self.assertEqual(result["model"], "deepseek/deepseek-flash")
+        self.assertTrue(result["model_verified"])
 
     def test_truly_unknown_flag_still_fails(self):
         code, out, err = self.spawn(["lane", "--kind", "pi", "--bogus"])

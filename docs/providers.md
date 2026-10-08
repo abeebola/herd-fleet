@@ -18,13 +18,14 @@ of that choice.
 ```sh
 npm install -g --ignore-scripts @earendil-works/pi-coding-agent
 export DEEPSEEK_API_KEY=<key>   # or auth.json "key": "!security …" (keychain, see pi docs)
-herd spawn <lane> --kind pi -- --provider deepseek --model deepseek/deepseek-flash
+herd spawn <lane> --kind pi --model deepseek/deepseek-flash
 ```
 
 `KIND_ARGS["pi"]` supplies `--approve --tui-mode regular`; the model
-route rides the spawn extras. The key must be in the lane pane's
-environment (server env or `herd spawn` target env) — it never goes in
-this repo.
+route rides spawn-level `--model` (provider inferred from the id prefix;
+`--provider` can still ride extras after `--`). The key must be in the
+lane pane's environment (server env or spawn target env) — it never goes
+in this repo.
 
 ## Adding a provider
 

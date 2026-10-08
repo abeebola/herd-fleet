@@ -73,8 +73,8 @@ muse lanes launch with `--trust-workspace --disable-approval
 --reasoning-effort high`: without `--trust-workspace` the lane blocks on
 muse's workspace-trust dialog (verified). Drop `--disable-approval` to
 fail closed on approval dialogs instead. pi lanes launch with `--approve
---tui-mode regular` plus the model route via spawn extras
-(`-- --provider deepseek --model deepseek/deepseek-flash`); regular TUI
+--tui-mode regular` plus the model route via spawn-level `--model`
+(`--model deepseek/deepseek-flash`); regular TUI
 mode keeps lane output in scrollback so the report token surfaces
 (verified). Workers are visible interactive
 panes the captain can watch and interrupt. Extra native args go after `--`.
