@@ -29,7 +29,12 @@ KIND_ARGS = {
                "--permission-mode", "bypassPermissions"],
     "codex": ["-m", "gpt-6-astra", "-c", 'model_reasoning_effort="high"',
               "-s", "workspace-write", "-a", "never", "--no-alt-screen"],
-    "pi": ["--model", "moonshotai/kimi-k3", "--approve"],
+    # HERD-FLEET: upstream pinned the author's Kimi model here; the fleet
+    # default is neutral (model routes go via spawn extras, e.g.
+    # `herd spawn <lane> --kind pi -- --provider deepseek
+    # --model deepseek/deepseek-flash`). --tui-mode regular keeps lane
+    # output in scrollback so the report token surfaces (verified).
+    "pi": ["--approve", "--tui-mode", "regular"],
 }
 
 FOOTER = ("\n\nFinal message: plain markdown, no box-drawing tables. "

@@ -10,8 +10,21 @@ of that choice.
 |---|---|---|
 | `muse` (herdr kind `muse`) | **verified** | Live round-trip proven: spawn in pane, `herdr agent list` reports kind + state, `blocked` detected on muse's trust dialog. Flags: `--trust-workspace --disable-approval --reasoning-effort high` (see `docs/muse-lanes.md`). |
 | `claude` / `codex` / `pi` | inherited, unverified here | `KIND_ARGS` entries vendored from herdr-orchestrate; herdr detects all three. Needs one live spawn + watch round-trip on this fleet before load-bearing use. |
-| DeepSeek | roadmap | No herdr kind of its own. Route candidates: a harness `--model`/`--provider` override (pi-style `provider/model` routing) or a base-URL override on a compatible CLI. Needs a spike: pick route, verify detection + trust/approval behavior, add roster entry. |
-| GLM | roadmap | Same shape as DeepSeek: no herdr kind, needs a routing spike first. |
+| DeepSeek | **verified** (2026-10-08) | Via pi (built-in `deepseek` provider): `DEEPSEEK_API_KEY` env var, models `deepseek-flash` / `deepseek-v4-pro`. Live round-trip proven: `herdr agent start --kind pi` + prompt + settled `idle` wait + reply read from scrollback. Spawn form below. |
+| GLM | roadmap | Lead: pi's catalog lists `zai` / `zai-coding-cn` providers (likely the GLM route). Needs its own key + live round-trip. |
+
+## Spawning DeepSeek lanes (verified)
+
+```sh
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+export DEEPSEEK_API_KEY=<key>   # or auth.json "key": "!security …" (keychain, see pi docs)
+herd spawn <lane> --kind pi -- --provider deepseek --model deepseek/deepseek-flash
+```
+
+`KIND_ARGS["pi"]` supplies `--approve --tui-mode regular`; the model
+route rides the spawn extras. The key must be in the lane pane's
+environment (server env or `herd spawn` target env) — it never goes in
+this repo.
 
 ## Adding a provider
 
