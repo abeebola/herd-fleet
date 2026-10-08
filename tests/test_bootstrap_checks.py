@@ -1,4 +1,4 @@
-"""Focused regression tests for bootstrap.sh checks (herd-muse local).
+"""Focused regression tests for bootstrap.sh checks (herd-fleet local).
 
 Covers two real bootstrap failures fixed during development:
 1. `herd` prints usage but exits 2, so a naive `herd | grep` check fails

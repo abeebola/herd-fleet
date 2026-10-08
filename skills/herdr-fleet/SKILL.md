@@ -1,13 +1,13 @@
 ---
-name: herdr-orchestrate-muse
-description: "Master-orchestrator workflow for herdr with muse lanes. Fire when inside a herdr pane (HERDR_ENV=1) and the captain hands over a spec, feature, or read-only evaluation to orchestrate. Adapted from herdr-orchestrate (claude/codex/pi) for muse-first fleets."
+name: herdr-fleet
+description: "Master-orchestrator workflow for herdr with multi-provider lanes (muse verified first; claude/codex/pi inherited; DeepSeek/GLM via provider routes). Fire when inside a herdr pane (HERDR_ENV=1) and the captain hands over a spec, feature, or read-only evaluation to orchestrate."
 ---
 
-# Herdr Orchestration, muse-first
+# Herdr Fleet Orchestration
 
 Precondition: `test "${HERDR_ENV:-}" = 1` — otherwise say so and stop.
 
-All lane plumbing is one tool: `herd` (on PATH via the herd-muse
+All lane plumbing is one tool: `herd` (on PATH via the herd-fleet
 bootstrap, `~/.local/bin/herd`) — every command below is `herd <verb>`.
 Run it from the project directory (or set `HERD_PROJECT`); it keeps a
 ledger in `<project>/.herd/ledger.json`.
@@ -47,9 +47,13 @@ captain zooms into ops only by choice.
 
 Tiers ride `--reasoning-effort` (verified values:
 `none minimal low medium high xhigh max ultra`; default `high`).
-Owner/peers/reviewers run high; scouts run low. Cross-model review arrives
-with the second provider; until then, lane independence (reviewer ≠
-implementer lane, never sibling work in the same task) is the substitute.
+Owner/peers/reviewers run high; scouts run low. The roster extends via
+`KIND_ARGS` (`claude`/`codex`/`pi` inherited from upstream; DeepSeek/GLM
+via provider/model routes — `docs/providers.md` in herd-fleet tracks what
+is verified). Prefer verified kinds for load-bearing lanes. Cross-model
+review arrives with the second verified provider; until then, lane
+independence (reviewer ≠ implementer lane, never sibling work in the same
+task) is the substitute.
 
 **Delegation = herd panes.** A lane that needs help spawns a herd sub-lane
 and delegates as much as it wants — every helper is an observable pane.

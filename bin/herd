@@ -17,7 +17,8 @@ HANDBACK_SEVS = {"disastrous", "architectural", "blocking"}
 LANDABLE = {"reviewed", "done", "user-review"}
 
 KIND_ARGS = {
-    # HERD-MUSE: vendored from herdr-orchestrate (MIT, see UPSTREAM-LICENSE);
+    # HERD-FLEET: vendored from herdr-orchestrate (MIT, see UPSTREAM-LICENSE);
+    # Roster roadmap lives in docs/providers.md.
     # local change is the "muse" entry below. muse trust is flag-based
     # (--trust-workspace; without it the lane blocks on a trust dialog),
     # so pretrust() needs no muse case. Drop --disable-approval to fail

@@ -1,18 +1,23 @@
-# herd-muse
+# herd-fleet
 
-Run a team of `muse` coding agents as visible, interruptible herdr tabs.
-One orchestrator delegates, verifies, lands, and cleans up. You watch,
+Run a team of coding agents as visible, interruptible herdr tabs. One
+orchestrator delegates, verifies, lands, and cleans up. You watch,
 interrupt, or take the keyboard whenever you want.
+
+Lanes are provider-agnostic: the `KIND_ARGS` roster in `bin/herd` decides
+which agent CLI each lane runs. `muse` is the first verified provider;
+`claude`/`codex`/`pi` entries are inherited from upstream; DeepSeek, GLM
+and others join via provider/model routes — see `docs/providers.md` for
+the roster and its status. The v1 orchestrator itself runs on `muse`.
 
 Stack: [herdr](https://herdr.dev) (terminal runtime, one Rust binary) +
 the lane doctrine adapted from
-[herdr-orchestrate](https://github.com/alexhooi/herdr-orchestrate) (MIT)
-for `muse`-first fleets.
+[herdr-orchestrate](https://github.com/alexhooi/herdr-orchestrate) (MIT).
 
 ## Setup (one command per machine)
 
 ```sh
-git clone https://github.com/abeebola/herd-muse.git && cd herd-muse && ./bootstrap.sh
+git clone https://github.com/abeebola/herd-fleet.git && cd herd-fleet && ./bootstrap.sh
 ```
 
 `bootstrap.sh` installs herdr (Homebrew if present, else `install.sh`),
@@ -20,7 +25,8 @@ verifies `muse` is on `PATH` with a herdr detection manifest, installs the
 orchestrator doctrine as a user skill, and puts `bin/herd` on your `PATH`.
 Re-run it on any new machine — that is the whole port.
 
-Prerequisite it does not install: `muse` itself.
+Prerequisite it does not install: `muse` itself (orchestrator backend in
+v1; lane providers are independent of it).
 
 ## Daily use
 
@@ -32,7 +38,7 @@ In the orchestrator tab (running `muse`), hand over a spec and say
 "orchestrate this". The lane loop the orchestrator runs per task:
 
 ```sh
-herd spawn <lane> --kind muse [--worktree]   # one tab (+ worktree) per lane
+herd spawn <lane> --kind muse [--worktree]   # one tab (+ worktree) per lane; any roster kind
 herd send  <lane> --file prompt.md           # brief + acceptance, never a method
 herd watch <lane> --timeout 1200             # background wait on sentinel + settled state
 herd triage …                                # blocking findings back, rest to backlog
@@ -48,10 +54,12 @@ or type. `prefix+c` new tab, `prefix+n/p` switch, `prefix+q` detach
 
 - `bootstrap.sh` — idempotent per-machine setup.
 - `bin/herd` — lane CLI (vendored from herdr-orchestrate, MIT; local
-  changes: `muse` roster in `KIND_ARGS`, muse trust/approval flags).
-- `skills/herdr-orchestrate-muse/SKILL.md` — the orchestrator doctrine,
-  adapted for muse lanes. Installed via `muse skills install --scope user`.
-- `docs/` — notes (muse lane flags, re-syncing with upstream).
+  changes: multi-provider `KIND_ARGS` roster with a verified `muse` entry,
+  trust/approval flags).
+- `skills/herdr-fleet/SKILL.md` — the orchestrator doctrine for
+  multi-provider lanes. Installed via `muse skills install --scope user`.
+- `docs/` — notes (provider roster + roadmap, muse lane flags, re-syncing
+  with upstream).
 - `tests/` — vendored `herd` suite (150 tests) plus `test_bootstrap_checks.py`
   (bootstrap regression checks). Run: `python3 -m pytest tests/ -q`.
 
