@@ -36,8 +36,9 @@ What bootstrap cannot do for you: model auth. `muse` needs `muse login`
 (browser) or `META_API_KEY`; pi needs per-provider keys (e.g.
 `DEEPSEEK_API_KEY` — see `docs/providers.md`).
 
-Prerequisites: `curl`, and Python 3.11+ as `python3` (`herd` needs
-`tomllib`; macOS system Python 3.9 is too old — `brew install python`).
+Prerequisites: `curl`, and Python 3.9+ as `python3`. Below 3.11 `herd`
+runs degraded (codex trust-seeding skipped — muse/pi lanes unaffected);
+pass `--install-python` to install 3.12 (Homebrew, else `uv`) instead.
 
 ## Daily use
 

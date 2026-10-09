@@ -29,22 +29,56 @@ install_pi() {
     re-run — or install pi by hand: curl -fsSL https://pi.dev/install.sh | sh"
   fi
 }
+
+install_python() {
+  if have brew; then
+    echo "    installing python via Homebrew"
+    brew install python3
+    return 0
+  fi
+  if ! have uv; then
+    echo "    installing uv via https://astral.sh/uv/install.sh"
+    curl -fsSL https://astral.sh/uv/install.sh | sh
+    case ":$PATH:" in
+      *":$HOME/.local/bin:"*) ;;
+      *) export PATH="$HOME/.local/bin:$PATH" ;;
+    esac
+    hash -r 2>/dev/null || true
+  fi
+  have uv || fail "uv install did not land on PATH; install Python 3.11+ by hand, then re-run."
+  echo "    installing python 3.12 via uv"
+  uv python install 3.12
+  uv_python="$(uv python find 3.12 2>/dev/null || true)"
+  if [ -n "$uv_python" ] && [ ! -e "$HOME/.local/bin/python3" ]; then
+    mkdir -p "$HOME/.local/bin"
+    ln -s "$uv_python" "$HOME/.local/bin/python3"
+    echo "    linked \$HOME/.local/bin/python3"
+  fi
+}
 usage() {
   cat <<EOF
-Usage: ./bootstrap.sh [--orchestrator muse|pi]
+Usage: ./bootstrap.sh [--orchestrator muse|pi] [--install-python]
 
 Without --orchestrator and with an interactive terminal, asks which
 backend runs the orchestrator. Without a terminal, defaults to muse.
+
+herd runs on Python 3.9+; below 3.11 codex trust-seeding is skipped
+(the trust dialog falls through to the handled path instead).
+--install-python installs a modern Python (Homebrew, else uv) instead
+of running degraded. HERD_FLEET_NO_INSTALL=1 disables all installing.
 EOF
 }
 
 ORCHESTRATOR=""
+INSTALL_PYTHON=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --orchestrator)
       ORCHESTRATOR="${2:-}"; shift 2 ;;
     --orchestrator=*)
       ORCHESTRATOR="${1#--orchestrator=}"; shift ;;
+    --install-python)
+      INSTALL_PYTHON=1; shift ;;
     -h|--help)
       usage; exit 0 ;;
     *)
@@ -66,12 +100,33 @@ case "$ORCHESTRATOR" in
 esac
 echo "orchestrator backend: $ORCHESTRATOR"
 
-# herd needs Python 3.11+ (tomllib); system pythons are often older.
-python3 -c "import tomllib" 2>/dev/null \
-  || fail "python3 ($(command -v python3 || echo missing)) has no tomllib (needs 3.11+).
-    Install a modern Python first, then re-run:
-      macOS: brew install python
-      Debian/Ubuntu: sudo apt install python3"
+# Python gate: herd needs python3, full-featured at 3.11+ (tomllib).
+if ! have python3; then
+  if [ -n "$INSTALL_PYTHON" ] && [ -z "${HERD_FLEET_NO_INSTALL:-}" ]; then
+    install_python
+    hash -r 2>/dev/null || true
+  fi
+  have python3 || fail "no python3 on PATH and none installed.
+    Install Python 3.11+ and re-run (or pass --install-python):
+      macOS: brew install python3"
+fi
+if ! python3 -c "import tomllib" 2>/dev/null; then
+  if [ -n "$INSTALL_PYTHON" ] && [ -z "${HERD_FLEET_NO_INSTALL:-}" ]; then
+    install_python
+    hash -r 2>/dev/null || true
+    case ":$PATH:" in
+      *":$HOME/.local/bin:"*) ;;
+      *) export PATH="$HOME/.local/bin:$PATH" ;;
+    esac
+    hash -r 2>/dev/null || true
+    python3 -c "import tomllib" 2>/dev/null \
+      || fail "python install did not yield a 3.11+ python3; check PATH and re-run."
+  else
+    echo "    WARNING: $(command -v python3) has no tomllib (below 3.11)."
+    echo "    herd runs degraded: codex trust-seeding is skipped (dialogs fall through)."
+    echo "    Pass --install-python for full functionality."
+  fi
+fi
 
 echo "==> 1/4 ensuring $ORCHESTRATOR is installed"
 if ! have "$ORCHESTRATOR"; then

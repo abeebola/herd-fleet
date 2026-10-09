@@ -104,12 +104,60 @@ def test_bootstrap_install_wiring_present():
     assert "HERD_FLEET_NO_INSTALL" in text
 
 
-def test_bootstrap_python_preflight_present():
-    # herd imports tomllib (3.11+); bootstrap must fail fast with a fix
-    # instead of dying later with a confusing herd error.
+def test_bootstrap_python_handling_present():
+    # herd runs on 3.9+ with degraded codex pretrust below 3.11;
+    # --install-python upgrades via brew or uv instead of degrading.
     text = BOOTSTRAP.read_text()
     assert "import tomllib" in text
-    assert "brew install python" in text
+    assert "--install-python" in text
+    assert "brew install python3" in text
+    assert "uv python install 3.12" in text
+    assert "https://astral.sh/uv/install.sh" in text
+    assert "runs degraded" in text
+
+
+def _old_python_dir():
+    # A stub python3 that lacks tomllib, to simulate macOS system 3.9.
+    import os
+    import stat
+    import tempfile
+    d = tempfile.mkdtemp(prefix="oldpy")
+    p = os.path.join(d, "python3")
+    with open(p, "w") as f:
+        f.write("#!/bin/sh\nexit 1\n")
+    os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return d
+
+
+def test_bootstrap_warns_not_fails_on_old_python():
+    # Old python3 + installs forbidden: warn about degradation, then
+    # proceed to step 1 (which fails on the hatch — proving the gate
+    # did not stop us).
+    import os
+    env = dict(os.environ, PATH=f"{_old_python_dir()}:/usr/bin:/bin",
+               HERD_FLEET_NO_INSTALL="1")
+    r = subprocess.run(
+        [str(BOOTSTRAP), "--orchestrator", "muse"],
+        capture_output=True, text=True, env=env,
+    )
+    assert r.returncode != 0
+    assert "WARNING" in r.stdout
+    assert "runs degraded" in r.stdout
+    assert "HERD_FLEET_NO_INSTALL is set" in r.stderr
+
+
+def test_bootstrap_no_install_wins_over_install_python():
+    # The hatch forbids ALL installing, including --install-python.
+    import os
+    env = dict(os.environ, PATH=f"{_old_python_dir()}:/usr/bin:/bin",
+               HERD_FLEET_NO_INSTALL="1")
+    r = subprocess.run(
+        [str(BOOTSTRAP), "--orchestrator", "muse", "--install-python"],
+        capture_output=True, text=True, env=env,
+    )
+    assert r.returncode != 0
+    assert "installing python" not in r.stdout
+    assert "runs degraded" in r.stdout
 
 
 def test_bootstrap_no_install_hatch_fails_with_guidance():

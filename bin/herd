@@ -4,7 +4,12 @@
 One command per orchestrator intent; all herdr mechanics live here.
 Ledger: <project>/.herd/ledger.json  (project = cwd, or HERD_PROJECT).
 """
-import fcntl, json, os, re, secrets, subprocess, sys, tempfile, time, tomllib
+import fcntl, json, os, re, secrets, subprocess, sys, tempfile, time
+try:
+    import tomllib
+except ImportError:  # Python < 3.11 (e.g. macOS system 3.9)
+    tomllib = None  # codex trust-seeding degrades to "can't seed"; the
+    # trust dialog then falls through to the handled exit-3 path.
 from contextlib import contextmanager
 
 PROJECT = os.environ.get("HERD_PROJECT", os.getcwd())
@@ -347,6 +352,8 @@ def pretrust(kind, cwd):
     Existing or invalid entries fall through to exit 3; see LORE.md."""
     cwd = os.path.realpath(cwd)
     if kind == "codex":
+        if tomllib is None:
+            return  # no TOML parser (Python < 3.11); dialog falls through
         path = os.path.expanduser("~/.codex/config.toml")
         with _config_lock():
             for _ in range(3):

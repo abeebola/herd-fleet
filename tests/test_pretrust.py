@@ -9,7 +9,10 @@ import os
 from pathlib import Path
 import tempfile
 import time
-import tomllib
+try:
+    import tomllib
+except ImportError:  # Python < 3.11: codex-path tests skip (below) and the
+    tomllib = None  # no-parser degradation is pinned instead.
 import unittest
 from unittest import mock
 
@@ -40,6 +43,8 @@ class PretrustBase(unittest.TestCase):
         self.cwd = os.path.realpath(self.home.name)
 
 
+@unittest.skipUnless(tomllib is not None,
+                     "codex pretrust needs tomllib (Python 3.11+)")
 class CodexPretrust(PretrustBase):
     def read_projects(self):
         return tomllib.loads(self.codex.read_text()).get("projects", {})
@@ -95,6 +100,23 @@ class CodexPretrust(PretrustBase):
         self.assertEqual(data["projects"][self.cwd]["trust_level"], "trusted")
 
 
+class NoTomlParserDegradation(PretrustBase):
+    # HERD-FLEET: pins the Python < 3.11 contract — codex pretrust is a
+    # no-op without a TOML parser (dialog falls through to exit 3).
+    # Runs on every version by simulating the missing import.
+    def test_codex_noop_without_toml_parser(self):
+        self.codex.parent.mkdir(parents=True)
+        self.codex.write_text('model = "gpt"\n')
+        with mock.patch.object(self.herd, "tomllib", None):
+            self.herd.pretrust("codex", self.cwd)
+        self.assertEqual(self.codex.read_text(), 'model = "gpt"\n')
+
+    def test_codex_missing_file_untouched_without_toml_parser(self):
+        with mock.patch.object(self.herd, "tomllib", None):
+            self.herd.pretrust("codex", self.cwd)
+        self.assertFalse(self.codex.exists())
+
+
 class ClaudePretrust(PretrustBase):
     def test_flag_set_others_preserved(self):
         self.claude.write_text(json.dumps({"theme": "dark", "projects": {
@@ -121,6 +143,8 @@ class ClaudePretrust(PretrustBase):
         self.assertEqual(self.claude.read_text(), text)
 
 
+@unittest.skipUnless(tomllib is not None,
+                     "codex pretrust needs tomllib (Python 3.11+)")
 class StatGate(PretrustBase):
     def test_external_change_detected_and_retried(self):
         """A write landing between read and install is seen by the stat gate;
