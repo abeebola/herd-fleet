@@ -46,10 +46,18 @@ pass `--install-python` to install 3.12 (Homebrew, else `uv`) instead.
 herdr                              # attach; first tab is the orchestrator
 ```
 
-In the orchestrator tab, just talk: ask questions, hand over specs, or
-say "orchestrate this". The orchestrator routes each message — converse
-directly, handle ops-own work itself, or spin lanes for implementation.
-The lane loop it runs per delegated task:
+In the orchestrator tab, the first line of every fresh session is
+explicit (observed: the skill sits in the catalog but the body does not
+auto-load reliably, even with `HERDR_ENV=1` present):
+
+> Load the herdr-fleet skill and operate under it.
+
+Then just talk: ask questions, hand over specs, or say "orchestrate
+this". The orchestrator routes each message — converse directly, handle
+ops-own work itself, or spin lanes for implementation. Verify it took:
+it should answer with the preflight (`herd status`, project check) and
+a routing statement, not jump straight into tools. The lane loop it runs
+per delegated task:
 
 ```sh
 herd spawn <lane> --kind muse [--worktree]   # one tab (+ worktree) per lane; any roster kind
