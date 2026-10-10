@@ -684,6 +684,93 @@ def cmd_spawn(argv):
     print(json.dumps(out))
 
 
+OPS_PROMPT = ("Load the herdr-fleet skill and operate under it as this "
+              "session's orchestrator. Start with the preflight, then await "
+              "my first task.")
+
+
+def ops_skill_dir():
+    """The vendored doctrine dir next to this script, or None."""
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    d = os.path.join(root, "skills", "herdr-fleet")
+    if os.path.isfile(os.path.join(d, "SKILL.md")):
+        return d
+    return None
+
+
+def cmd_ops(argv):
+    """Start (or adopt) the orchestrator pane with the doctrine preloaded.
+
+    Lanes get briefs, never the doctrine; the ops pane is the one place
+    the skill is force-loaded at startup (muse: first prompt; pi: --skill).
+    No ledger entry — ops is watched by the captain, not by herd. Panes
+    inherit the server environment (export keys before `herdr`).
+    """
+    kind, model, extra = "muse", None, None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            extra = argv[i + 1:]
+            break
+        if a == "--kind":
+            if i + 1 >= len(argv):
+                die("--kind requires a value")
+            kind = argv[i + 1]
+            i += 2
+        elif a == "--model":
+            if kind != "pi":
+                die("--model is only supported for --kind pi")
+            if i + 1 >= len(argv):
+                die("--model requires a value")
+            model = argv[i + 1]
+            i += 2
+        else:
+            die(f"unknown arg {a}")
+    if extra is None:
+        extra = []
+    alive = live_agents()
+    if "ops" in alive:
+        if alive["ops"].get("agent") != kind:
+            die(f"live agent 'ops' runs kind {alive['ops'].get('agent')}; "
+                f"close it before starting {kind}")
+        a = alive["ops"]
+        print(json.dumps({"ok": True, "ops": True, "adopted": True,
+                          "pane": a["pane_id"], "tab": a["tab_id"],
+                          "kind": kind}))
+        return
+    kargs = list(KIND_ARGS.get(kind, []))
+    if kind == "muse":
+        kargs.append(OPS_PROMPT)
+    elif kind == "pi":
+        skill = ops_skill_dir()
+        if skill is None:
+            die("herdr-fleet skill dir not found next to herd; reinstall")
+        kargs += ["--skill", skill]
+        if model is not None:
+            kargs += ["--model", model]
+    kargs += list(extra)
+    target = _create_spawn_target("ops", PROJECT, False, None)
+    try:
+        pretrust(kind, target["cwd"])
+    except Exception as exc:
+        print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
+    args = ["agent", "start", "ops", "--kind", kind, "--pane", target["pane"]]
+    if kargs:
+        args += ["--", *kargs]
+    for _ in range(10):
+        rc, d = herdr(*args)
+        if rc == 0 or "agent_pane_busy" not in json.dumps(d):
+            break
+        time.sleep(1)
+    if rc != 0:
+        _cleanup_spawn_target(target)
+        die(f"agent start failed: {d}")
+    print(json.dumps({"ok": True, "ops": True, "pane": target["pane"],
+                      "tab": target["tab"], "cwd": target["cwd"],
+                      "kind": kind}))
+
+
 def cmd_send(argv):
     lane = argv[0]
     src, review, state, refocus = None, False, None, False
@@ -1225,7 +1312,7 @@ def cmd_notify(argv):
 
 CMDS = {"spawn": cmd_spawn, "send": cmd_send, "watch": cmd_watch, "status": cmd_status,
         "set": cmd_set, "triage": cmd_triage, "land": cmd_land, "close": cmd_close,
-        "notify": cmd_notify}
+        "notify": cmd_notify, "ops": cmd_ops}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:

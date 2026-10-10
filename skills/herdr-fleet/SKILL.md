@@ -128,6 +128,11 @@ mode keeps lane output in scrollback so the report token surfaces
 (verified). Workers are visible interactive
 panes the captain can watch and interrupt. Extra native args go after `--`.
 
+Start here: `herd ops` opens the orchestrator tab with the doctrine
+preloaded (muse: first prompt; pi: `--skill`) and adopts a live ops
+agent instead of duplicating it. Lanes never get the skill — briefs
+only, no exceptions.
+
 Confirm the lane's session banner after any restart — herdr can restore a
 default backend/model; fix in place rather than respawning.
 
@@ -139,6 +144,7 @@ lane is adopted (also the resume path). Each lane gets its own tab;
 ## Lane lifecycle (the whole loop)
 
 ```text
+herd ops [--kind <muse|pi>] [--model provider/id]   # start/adopt the orchestrator pane (skill preloaded)
 herd spawn <lane> --kind <muse|claude|codex|pi> [--model provider/id] [--worktree] [--cwd DIR] [--profile NAME] [--no-nudge] [-- extra-args]
 herd send  <lane> --file prompt.md [--state implementing]   # or inline text / stdin
 herd watch <lane> [--text] --timeout 1200                 # implementing lane

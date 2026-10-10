@@ -43,14 +43,17 @@ pass `--install-python` to install 3.12 (Homebrew, else `uv`) instead.
 ## Daily use
 
 ```sh
-herdr                              # attach; first tab is the orchestrator
+herdr                              # attach; then from any pane:
+herd ops [--kind muse|pi]          # orchestrator tab, skill preloaded
 ```
 
-In the orchestrator tab, the first line of every fresh session is
-explicit (observed: the skill sits in the catalog but the body does not
-auto-load reliably, even with `HERDR_ENV=1` present):
-
-> Load the herdr-fleet skill and operate under it.
+`herd ops` starts the orchestrator pane with the doctrine already loaded
+(muse: first prompt; pi: `--skill`) and adopts the live one on re-runs
+instead of duplicating it. (Background: the skill sits in the catalog
+but the body does not auto-load reliably, even with `HERDR_ENV=1` —
+hence preloading at launch instead of a spoken ritual. If the doctrine
+ever seems inactive mid-session, say "Load the herdr-fleet skill and
+operate under it.")
 
 Then just talk: ask questions, hand over specs, or say "orchestrate
 this". The orchestrator routes each message — converse directly, handle
