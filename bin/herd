@@ -212,12 +212,71 @@ def ensure_server(timeout=None):
         "run 'herdr server' in a terminal to see why")
 
 
-def attach_tui():
-    """Hand this terminal to the herdr TUI. Only called after a boot this
-    process performed, and only when interactive — scripts keep the JSON."""
-    if sys.stdout.isatty():
-        print("herdr server was just started; attaching…", file=sys.stderr)
-        os.execvp("herdr", ["herdr"])
+ATTACHED_MIN_AGE = 5  # herdr processes younger than this are transient CLI
+
+
+def _etime_seconds(s):
+    s = s.strip()
+    days = 0
+    if "-" in s:
+        d, s = s.split("-", 1)
+        days = int(d)
+    parts = [int(x) for x in s.split(":")]
+    while len(parts) < 3:
+        parts.insert(0, 0)
+    h, m, sec = parts[-3:]
+    return ((days * 24 + h) * 60 + m) * 60 + sec
+
+
+def tui_attached():
+    """Best-effort: is one of my TUI clients already attached? herdr
+    exposes no client list (attached viewers hold no socket open), so
+    this reads the process list: a long-lived herdr process of mine
+    that is not the server daemon. Unknown (no ps, unparsable) fails
+    open to False — a redundant viewer is harmless, a wrongly skipped
+    attach is not."""
+    try:
+        p = subprocess.run(
+            ["ps", "-eo", "pid=,etime=,uid=,args="],
+            capture_output=True, text=True)
+    except FileNotFoundError:
+        return False
+    me = str(os.geteuid())
+    for line in p.stdout.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) != 4:
+            continue
+        _, etime, uid, args = parts
+        if uid != me:
+            continue
+        first, _, rest = args.partition(" ")
+        if os.path.basename(first) != "herdr" or rest == "server":
+            continue
+        try:
+            old = _etime_seconds(etime) > ATTACHED_MIN_AGE
+        except ValueError:
+            continue
+        if old:
+            return True
+    return False
+
+
+def attach_tui(tab_id):
+    """Hand this terminal to the herdr TUI, landing on the ops tab. Only
+    when interactive and outside herdr — inside a pane (HERDR_ENV) or in
+    scripts, do nothing (and never steal focus). Skips when a TUI is
+    already attached elsewhere rather than opening a second viewer."""
+    if not sys.stdout.isatty() or os.environ.get("HERDR_ENV"):
+        return
+    if tui_attached():
+        print("herdr TUI is already attached in another terminal; "
+              "not opening a second viewer", file=sys.stderr)
+        return
+    rc, d = herdr("tab", "focus", tab_id)
+    if rc != 0:
+        print(f"warning: could not focus ops tab: {d}", file=sys.stderr)
+    print("attaching to the herdr session…", file=sys.stderr)
+    os.execvp("herdr", ["herdr"])
 
 
 def read_pane(target, lines=300):
@@ -553,6 +612,17 @@ def _create_spawn_target(lane, cwd, use_worktree, env):
         if WORKSPACE:
             targs += ["--workspace", WORKSPACE]
         rc, d = herdr(*targs)
+        if (rc != 0 and not WORKSPACE
+                and d.get("error", {}).get("code") == "workspace_not_found"):
+            # A virgin headless server has no workspace yet (the TUI
+            # normally creates the first one on attach); create it and
+            # retry the tab once. An explicit HERD_WORKSPACE that does
+            # not exist stays fatal. (worktree create needs no retry:
+            # it makes its own workspace.)
+            wrc, _ = herdr("workspace", "create", "--cwd", wt_path,
+                           "--label", lane)
+            if wrc == 0:
+                rc, d = herdr(*targs)
         if rc != 0:
             if git_wt:
                 git(git_wt, "worktree", "remove", "--force", wt_path)
@@ -758,6 +828,46 @@ def ops_skill_dir():
     return None
 
 
+def dead_ops_tab(alive):
+    """Most recent ops-labeled tab with no live agent, with a pane to
+    restart in — or None. Server restarts orphan tabs (layout persists,
+    agents do not); reclaiming one beats stacking a new tab."""
+    rc, d = herdr("tab", "list")
+    if rc != 0:
+        return None
+    claimed = {a.get("tab_id") for a in alive.values()}
+    cands = [t for t in d.get("result", {}).get("tabs", [])
+             if t.get("label") == "ops" and t.get("tab_id") not in claimed]
+    if not cands:
+        return None
+    tab = max(cands, key=lambda t: t.get("number", 0))
+    rc, d = herdr("pane", "list")
+    if rc != 0:
+        return None
+    panes = [p for p in d.get("result", {}).get("panes", [])
+             if p.get("tab_id") == tab["tab_id"]]
+    if not panes:
+        return None
+    pane = next((p for p in panes if p.get("focused")), panes[0])
+    return {"tab": tab["tab_id"], "pane": pane["pane_id"],
+            "cwd": pane.get("cwd") or PROJECT}
+
+
+def _start_agent(name, kind, pane, kargs):
+    """Start an agent, riding out transient pane-busy races. Returns
+    (rc, data); the caller decides cleanup (fresh tabs are removed on
+    failure, reclaimed ones are left alone)."""
+    args = ["agent", "start", name, "--kind", kind, "--pane", pane]
+    if kargs:
+        args += ["--", *kargs]
+    for _ in range(10):
+        rc, d = herdr(*args)
+        if rc == 0 or "agent_pane_busy" not in json.dumps(d):
+            break
+        time.sleep(1)
+    return rc, d
+
+
 def cmd_ops(argv):
     """Start (or adopt) the orchestrator pane with the doctrine preloaded.
 
@@ -789,7 +899,7 @@ def cmd_ops(argv):
             die(f"unknown arg {a}")
     if extra is None:
         extra = []
-    booted = ensure_server()
+    ensure_server()
     alive = live_agents()
     if "ops" in alive:
         if alive["ops"].get("agent") != kind:
@@ -799,6 +909,7 @@ def cmd_ops(argv):
         print(json.dumps({"ok": True, "ops": True, "adopted": True,
                           "pane": a["pane_id"], "tab": a["tab_id"],
                           "kind": kind}))
+        attach_tui(a["tab_id"])
         return
     kargs = list(KIND_ARGS.get(kind, []))
     if kind == "muse":
@@ -811,27 +922,33 @@ def cmd_ops(argv):
         if model is not None:
             kargs += ["--model", model]
     kargs += list(extra)
+    dead = dead_ops_tab(alive)
+    if dead is not None:
+        try:
+            pretrust(kind, dead["cwd"])
+        except Exception as exc:
+            print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
+        rc, d = _start_agent("ops", kind, dead["pane"], kargs)
+        if rc != 0:
+            die(f"agent start failed: {d}")
+        print(json.dumps({"ok": True, "ops": True, "reclaimed": True,
+                          "pane": dead["pane"], "tab": dead["tab"],
+                          "cwd": dead["cwd"], "kind": kind}))
+        attach_tui(dead["tab"])
+        return
     target = _create_spawn_target("ops", PROJECT, False, None)
     try:
         pretrust(kind, target["cwd"])
     except Exception as exc:
         print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
-    args = ["agent", "start", "ops", "--kind", kind, "--pane", target["pane"]]
-    if kargs:
-        args += ["--", *kargs]
-    for _ in range(10):
-        rc, d = herdr(*args)
-        if rc == 0 or "agent_pane_busy" not in json.dumps(d):
-            break
-        time.sleep(1)
+    rc, d = _start_agent("ops", kind, target["pane"], kargs)
     if rc != 0:
         _cleanup_spawn_target(target)
         die(f"agent start failed: {d}")
     print(json.dumps({"ok": True, "ops": True, "pane": target["pane"],
                       "tab": target["tab"], "cwd": target["cwd"],
                       "kind": kind}))
-    if booted:
-        attach_tui()
+    attach_tui(target["tab"])
 
 
 def cmd_send(argv):
