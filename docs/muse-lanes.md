@@ -21,3 +21,20 @@ Other verified-useful `muse` surfaces for lanes and the orchestrator:
 
 Verify after any muse upgrade: `muse --help`, `muse exec --help`, and one
 live `herd spawn --kind muse` + `herd watch` round-trip.
+
+## Built-in herdr plugin (muse-native, not ours)
+
+muse ships a built-in `herdr` plugin (verified in the local install):
+
+- `herdr_report.py` is the state-reporting mechanism behind "muse reports
+  its own state" — this is what makes our lanes show working/blocked/idle.
+  Load-bearing for us; leave it alone.
+- `herdr_worker_gate.py` reshapes idle/blocked reports only for panes
+  recorded in muse's *native* fleet system (`~/.muse/projects`). Herd
+  lanes keep no records there (ledger is `<project>/.herd/`), so the gate
+  always misses and sends ungated — no interference, by its own fail-open
+  design.
+- `session_fork` opens forks as `fork-*` tabs; `herd` adopts lanes by
+  ledger name only, so fork tabs can never collide with lanes.
+- Net: two fleet systems coexist (muse-native and herd) with separate
+  record stores. Use herd's exclusively; never mix them in one session.
