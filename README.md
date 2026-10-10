@@ -43,11 +43,14 @@ pass `--install-python` to install 3.12 (Homebrew, else `uv`) instead.
 ## Daily use
 
 ```sh
-herdr                              # attach; then from any pane:
 herd ops [--kind muse|pi]          # orchestrator tab, skill preloaded
+herdr                              # or just attach to the running session
 ```
 
-`herd ops` starts the orchestrator pane with the doctrine already loaded
+Run `herd ops` from any terminal: when no herdr server answers it boots
+a headless one first, then hands an interactive terminal to the TUI so
+you land in the orchestrator tab (scripts keep the JSON). `herd ops`
+starts the orchestrator pane with the doctrine already loaded
 (muse: first prompt; pi: `--skill`) and adopts the live one on re-runs
 instead of duplicating it. (Background: the skill sits in the catalog
 but the body does not auto-load reliably, even with `HERDR_ENV=1` —

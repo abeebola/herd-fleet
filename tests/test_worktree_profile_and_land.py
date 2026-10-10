@@ -49,6 +49,39 @@ class HerdBase(unittest.TestCase):
                           ("LEDGER", str(self.repo / ".herd" / "ledger.json")),
                           ("WORKTREES", str(root / "worktrees"))]:
             setattr(self.herd, attr, val)
+        # Default herdr double: answers the ensure_server probe as up and
+        # delegates everything else to the real binary, so tests that never
+        # stubbed herdr behave exactly as before (and never boot). Tests
+        # needing full control re-patch herdr themselves.
+        real_herdr = self.herd.herdr
+
+        def default_herdr(*args):
+            if args[:2] == ("status", "server"):
+                return 0, {}
+            return real_herdr(*args)
+
+        p = mock.patch.object(self.herd, "herdr", default_herdr)
+        p.start()
+        self.addCleanup(p.stop)
+        # No test boots a real server: with the real _boot_server, a faked
+        # down-probe would spawn a detached `herdr server` and hang the
+        # suite on the boot timeout. Fail loudly instead; down-server
+        # tests stub _boot_server themselves.
+        p = mock.patch.object(self.herd, "_boot_server",
+                              side_effect=AssertionError(
+                                  "real _boot_server in test"))
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def failing_herdr(raw):
+        """A running server whose agent calls fail: answers the status
+        probe as up, fails everything else with `raw`."""
+        def fake(*args):
+            if args[:2] == ("status", "server"):
+                return 0, {}
+            return 1, {"raw": raw}
+        return mock.Mock(side_effect=fake)
 
     def write_ledger(self, led):
         (self.repo / ".herd").mkdir(exist_ok=True)

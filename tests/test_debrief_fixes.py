@@ -31,6 +31,7 @@ class CloseTerminalState(DebriefBase):
     def test_reclose_repairs_missing_terminal_state(self):
         self.lane("dead", tab=None, state="implementing")
         with mock.patch.object(self.herd, "agent_status", return_value=None), \
+                mock.patch.object(self.herd, "herdr", return_value=(0, {})), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.herd.cmd_close(["dead"])
             self.herd.cmd_close(["dead"])
@@ -60,6 +61,7 @@ class CloseTerminalState(DebriefBase):
         led["ship_mode"] = "merge"
         self.write_ledger(led)
         with mock.patch.object(self.herd, "agent_status", return_value=None), \
+                mock.patch.object(self.herd, "herdr", return_value=(0, {})), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.herd.cmd_close(["reviewed"])
             self.herd.cmd_land(["reviewed"])
@@ -69,7 +71,8 @@ class CloseTerminalState(DebriefBase):
     def test_failed_live_teardown_rolls_back_closing_marker(self):
         self.lane("live", tab="tab-live", state="implementing")
         with mock.patch.object(self.herd, "agent_status", return_value="idle"), \
-                mock.patch.object(self.herd, "herdr", return_value=(1, {"raw": "busy"})), \
+                mock.patch.object(self.herd, "herdr",
+                                    self.failing_herdr("busy")), \
                 mock.patch.object(self.herd, "read_pane", return_value="still here"):
             code, _, _ = self._close("live")
         rec = self.read_ledger()["lanes"]["live"]
@@ -86,7 +89,8 @@ class CloseTerminalState(DebriefBase):
     def test_agent_gone_close_error_has_diagnostics_and_records_closed(self):
         self.lane("dead", tab="tab-dead")
         with mock.patch.object(self.herd, "agent_status", return_value=None), \
-                mock.patch.object(self.herd, "herdr", return_value=(1, {"raw": "gone"})), \
+                mock.patch.object(self.herd, "herdr",
+                                    self.failing_herdr("gone")), \
                 mock.patch.object(self.herd, "read_pane", return_value="last pane words"):
             code, _, err = self._close("dead")
         detail = json.loads(err)

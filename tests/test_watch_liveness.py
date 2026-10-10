@@ -40,6 +40,12 @@ class WatchLiveness(HerdBase):
         rec.update(updates)
         self.write_ledger({"ship_mode": "scratch", "lanes": {self.lane_name: rec}})
 
+    @staticmethod
+    def real_calls(herdr):
+        """Socket calls other than the ensure_server status probe."""
+        return [c for c in herdr.call_args_list
+                if c.args[:2] != ("status", "server")]
+
     def run_watch(self, argv, tails, statuses, herdr=None, revisions=None):
         clock = Clock()
         tail_values = Sequence(tails)
@@ -115,7 +121,7 @@ class WatchLiveness(HerdBase):
             ["w1", "--nudge-after", "60", "--timeout", "180"], tails, statuses)
 
         self.assertEqual((code, err), (0, ""))
-        herdr.assert_not_called()
+        self.assertEqual(self.real_calls(herdr), [])
         self.assertNotIn("nudged_token",
                          self.read_ledger()["lanes"]["w1"])
 
@@ -128,7 +134,7 @@ class WatchLiveness(HerdBase):
             ["w1", "--nudge-after", "60", "--timeout", "180"], tails, ["idle"] * 24)
 
         self.assertEqual((code, err), (0, ""))
-        herdr.assert_not_called()
+        self.assertEqual(self.real_calls(herdr), [])
         self.assertNotIn("nudged_token",
                          self.read_ledger()["lanes"]["w1"])
 
@@ -141,14 +147,17 @@ class WatchLiveness(HerdBase):
             ["done"] * 13)
 
         self.assertEqual((code, err), (0, ""))
-        herdr.assert_not_called()
+        self.assertEqual(self.real_calls(herdr), [])
         self.assertEqual(self.read_ledger()["lanes"]["w1"]["nudged_token"],
                          self.token)
 
     def test_nudge_retries_after_prompt_failure(self):
         self.lane()
         quiet = "footer missing"
-        herdr = mock.Mock(side_effect=[(1, {"raw": "eaten"}), (0, {})])
+        # First slot is the ensure_server probe; the prompt fails once,
+        # then the retry succeeds.
+        herdr = mock.Mock(side_effect=[(0, {}), (1, {"raw": "eaten"}),
+                                       (0, {})])
         code, _, err, herdr = self.run_watch(
             ["w1", "--nudge-after", "60", "--timeout", "120"],
             [quiet] * 12 + ["do NOT reply to this message",
@@ -178,7 +187,7 @@ class WatchLiveness(HerdBase):
 
     def test_failed_nudge_attempts_do_not_rewrite_ledger_each_poll(self):
         self.lane()
-        herdr = mock.Mock(return_value=(1, {"raw": "eaten"}))
+        herdr = self.failing_herdr("eaten")
         with mock.patch.object(self.herd, "mutate",
                                wraps=self.herd.mutate) as mutate:
             code, _, _, herdr = self.run_watch(
@@ -186,7 +195,7 @@ class WatchLiveness(HerdBase):
 
         self.assertEqual(code, 4)
         self.assertEqual(mutate.call_count, 1)
-        self.assertEqual(herdr.call_count, 3)
+        self.assertEqual(len(self.real_calls(herdr)), 3)
 
     def test_scrolled_out_working_sentinel_does_not_suppress_nudge(self):
         self.lane()
@@ -210,7 +219,7 @@ class WatchLiveness(HerdBase):
 
         self.assertEqual(code, 3)
         self.assertEqual(json.loads(err)["reason"], "dialog")
-        herdr.assert_not_called()
+        self.assertEqual(self.real_calls(herdr), [])
 
     def test_review_findings_array_exits_and_claims_token(self):
         findings = self.repo / ".herd" / "findings-w1-1.json"
@@ -228,7 +237,7 @@ class WatchLiveness(HerdBase):
         self.assertEqual(result["status"], "idle")
         self.assertEqual(self.read_ledger()["lanes"]["w1"]["watched_token"],
                          self.token)
-        herdr.assert_not_called()
+        self.assertEqual(self.real_calls(herdr), [])
 
     def test_invalid_or_non_array_findings_do_not_complete_watch(self):
         findings = self.repo / ".herd" / "findings-w1-1.json"
@@ -272,7 +281,7 @@ class WatchLiveness(HerdBase):
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn("reason", json.loads(out))
         self.assertTrue(findings.endswith("findings-w1-1.json"))
-        self.assertEqual(herdr.call_count, 1)
+        self.assertEqual(len(self.real_calls(herdr)), 1)
 
     def test_review_send_removes_stale_findings_before_prompt(self):
         self.lane(reviews=0)
@@ -304,14 +313,14 @@ class WatchLiveness(HerdBase):
         result = json.loads(out)
         self.assertTrue(result["ok"])
         self.assertNotIn("reason", result)
-        herdr.assert_not_called()
+        self.assertEqual(self.real_calls(herdr), [])
         self.assertNotIn("nudged_token",
                          self.read_ledger()["lanes"]["w1"])
 
     def test_stable_revision_ignores_changing_rendered_tail(self):
         self.lane()
         tails = [f"spinner rendering {poll}" for poll in range(12)]
-        herdr = mock.Mock(return_value=(1, {"raw": "eaten"}))
+        herdr = self.failing_herdr("eaten")
         code, _, err, herdr = self.run_watch(
             ["w1", "--nudge-after", "60", "--timeout", "60"], tails, ["done"], herdr,
             revisions=[861])
@@ -319,7 +328,7 @@ class WatchLiveness(HerdBase):
         self.assertEqual(code, 4)
         result = json.loads(err)
         self.assertFalse(result["advanced"])
-        self.assertEqual(herdr.call_count, 3)
+        self.assertEqual(len(self.real_calls(herdr)), 3)
         self.assertEqual(self.read_ledger()["lanes"]["w1"]["nudged_token"],
                          self.token)
 
@@ -332,7 +341,7 @@ class WatchLiveness(HerdBase):
 
         self.assertEqual(code, 4)
         self.assertTrue(json.loads(err)["advanced"])
-        herdr.assert_not_called()
+        self.assertEqual(self.real_calls(herdr), [])
         self.assertNotIn("nudged_token",
                          self.read_ledger()["lanes"]["w1"])
 
@@ -345,7 +354,7 @@ class WatchLiveness(HerdBase):
 
         self.assertEqual(code, 4)
         self.assertTrue(json.loads(err)["advanced"])
-        herdr.assert_not_called()
+        self.assertEqual(self.real_calls(herdr), [])
         self.assertNotIn("nudged_token",
                          self.read_ledger()["lanes"]["w1"])
 

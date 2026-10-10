@@ -161,6 +161,58 @@ def live_agents():
     return {a.get("name"): a for a in d.get("result", {}).get("agents", []) if a.get("name")}
 
 
+SERVER_BOOT_TIMEOUT = 15  # seconds to wait for a booted server to answer
+
+
+def server_up():
+    try:
+        rc, _ = herdr("status", "server")
+    except FileNotFoundError:
+        return False
+    return rc == 0
+
+
+def _boot_server():
+    """Start a headless server that outlives this process. Split out so
+    tests can stub the spawn and simulate the boot instead."""
+    subprocess.Popen(
+        ["herdr", "server"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def ensure_server(timeout=None):
+    """Boot a headless server when none answers. Server-needing verbs call
+    this after local arg validation; pure-local verbs (set/triage/land)
+    and notify's osascript fallback never do. Returns True when this
+    call booted the server."""
+    if server_up():
+        return False
+    try:
+        _boot_server()
+    except FileNotFoundError:
+        die("herdr binary not found on PATH; install herdr first")
+    wait = SERVER_BOOT_TIMEOUT if timeout is None else timeout
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        if server_up():
+            return True
+        time.sleep(0.5)
+    die(f"started 'herdr server' but no server answered within {wait}s; "
+        "run 'herdr server' in a terminal to see why")
+
+
+def attach_tui():
+    """Hand this terminal to the herdr TUI. Only called after a boot this
+    process performed, and only when interactive — scripts keep the JSON."""
+    if sys.stdout.isatty():
+        print("herdr server was just started; attaching…", file=sys.stderr)
+        os.execvp("herdr", ["herdr"])
+
+
 def read_pane(target, lines=300):
     _, d = herdr("agent", "read", target, "--source", "recent-unwrapped",
                  "--lines", str(lines))
@@ -580,6 +632,7 @@ def cmd_spawn(argv):
         pdir = os.path.expanduser(f"~/.pi/agent-{profile}")
         os.path.isdir(pdir) or die(f"pi profile dir {pdir} does not exist")
         env = f"PI_CODING_AGENT_DIR={pdir}"
+    ensure_server()
     alive = live_agents()
     if lane in alive and alive[lane].get("agent") == kind:
         a = alive[lane]
@@ -729,6 +782,7 @@ def cmd_ops(argv):
             die(f"unknown arg {a}")
     if extra is None:
         extra = []
+    booted = ensure_server()
     alive = live_agents()
     if "ops" in alive:
         if alive["ops"].get("agent") != kind:
@@ -769,6 +823,8 @@ def cmd_ops(argv):
     print(json.dumps({"ok": True, "ops": True, "pane": target["pane"],
                       "tab": target["tab"], "cwd": target["cwd"],
                       "kind": kind}))
+    if booted:
+        attach_tui()
 
 
 def cmd_send(argv):
@@ -801,6 +857,7 @@ def cmd_send(argv):
         marker = "REFOCUS-" + secrets.token_hex(3)
         prompt = (REFOCUS_HEADER.format(marker=marker) + open(brief).read()
                   + FOOTER.format(tok=tok))
+        ensure_server()
         delivered, attempts, _ = deliver(lane, prompt, marker.lower())
         if not delivered:
             die(f"refocus to {lane} not delivered after {attempts} attempts", 2)
@@ -844,6 +901,7 @@ def cmd_send(argv):
             pass
         prompt += REVIEW_FOOTER.format(ffile=ffile)
     prompt += FOOTER.format(tok=tok)
+    ensure_server()
     delivered, attempts, _ = deliver(lane, prompt, tok.lower())
     if not delivered:
         die(f"prompt to {lane} not delivered after {attempts} attempts", 2)
@@ -907,6 +965,7 @@ def cmd_watch(argv):
         die("watch requires at least one lane")
     if len(lanes) > 1 and not any_mode:
         die("multiple lanes require --any")
+    ensure_server()
 
     watches = {}
     led = load()
@@ -1074,6 +1133,7 @@ def cmd_watch(argv):
 
 
 def cmd_status(_argv):
+    ensure_server()
     led = load()
     alive = live_agents()
     rows = []
@@ -1237,6 +1297,7 @@ def cmd_close(argv):
     rec = led["lanes"].get(lane) or die(f"unknown lane {lane}")
     if not rec.get("ours"):
         die(f"lane {lane} tab was not created by herd; refusing to close")
+    ensure_server()
     st = agent_status(lane)
     # only affirmatively settled agents (or no agent at all) may be closed;
     # `unknown` means herdr can't classify it — that is not settled
