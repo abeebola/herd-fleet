@@ -46,8 +46,10 @@ pass `--install-python` to install 3.12 (Homebrew, else `uv`) instead.
 herdr                              # attach; first tab is the orchestrator
 ```
 
-In the orchestrator tab (running `muse`), hand over a spec and say
-"orchestrate this". The lane loop the orchestrator runs per task:
+In the orchestrator tab, just talk: ask questions, hand over specs, or
+say "orchestrate this". The orchestrator routes each message — converse
+directly, handle ops-own work itself, or spin lanes for implementation.
+The lane loop it runs per delegated task:
 
 ```sh
 herd spawn <lane> --kind muse [--worktree]   # one tab (+ worktree) per lane; any roster kind

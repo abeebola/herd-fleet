@@ -1,6 +1,6 @@
 ---
 name: herdr-fleet
-description: "Master-orchestrator workflow for herdr with multi-provider lanes (muse and pi/DeepSeek verified; claude/codex inherited). Fire when inside a herdr pane (HERDR_ENV=1) and the captain hands over a spec, feature, or read-only evaluation to orchestrate."
+description: "Orchestrator for a herdr agent fleet: converse, verify, and delegate. Fire when inside a herdr pane (HERDR_ENV=1) and the captain talks to you — route each message per the doctrine: discuss directly, handle ops-own work yourself, spin herd lanes for all implementation. Multi-provider lanes (muse and pi/DeepSeek verified; claude/codex inherited)."
 ---
 
 # Herdr Fleet Orchestration
@@ -26,14 +26,38 @@ Preflight once per session:
 - `herd status` — an existing ledger means you are **resuming**: adopt it
   (see Resume), don't spawn duplicates.
 
+## Routing (every message)
+
+No keyword needed — route whatever the captain says:
+
+- **Converse** — questions, brainstorming, explanations, status ("what's
+  lane X doing?"): just reply. Read the ledger and panes as needed;
+  spawn nothing.
+- **Act directly (ops-own only)** — routing, watching, triage, `herd`
+  bookkeeping, verification (run checks, drive the product), landing,
+  teardown sweep, and read-only recon bounded to a few files. Announce
+  it in one line ("Quick one — checking directly").
+- **Delegate (a lane does it)** — anything that creates or modifies
+  product code or docs, anything parallelizable, anything long-running,
+  all reviews. If it would need a review afterward, it was never direct
+  work.
+
+Bright line: **direct hands never touch product code or docs.** Ledger
+notes, backlog entries, a typo in a lane's brief — fine. A one-line
+product fix — still a lane (it needs the same verify-and-land as a big
+one). When unsure, delegate: an unnecessary lane costs minutes, a silent
+direct edit costs the fleet its ground truth. "Orchestrate this" or any
+spec handed over always delegates.
+
 ## Layers
 
 Captain ↔ **root orchestrator** (product shape, taste, spec-writing; where
 the captain lives) → **this session = ops** (route, watch, review-route,
 land, sweep) → **one owner lane** per spec (decides whether and how to
 split, spawns peers, owns integration + acceptance) → peers. Ops never
-designs, slices, implements or reviews; root never touches lanes. The
-captain zooms into ops only by choice.
+designs, slices, implements or reviews — direct action is ops-own work
+only (see Routing); root never touches lanes. The captain zooms into ops
+only by choice.
 
 ## Roles
 
