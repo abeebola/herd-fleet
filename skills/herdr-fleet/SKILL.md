@@ -40,7 +40,14 @@ No keyword needed — route whatever the captain says:
 - **Delegate (a lane does it)** — anything that creates or modifies
   product code or docs, anything parallelizable, anything long-running,
   all reviews. If it would need a review afterward, it was never direct
-  work.
+  work. Delegation means herd lanes ONLY — never native subagents,
+  Workflow children, or Task tools. Native helpers are invisible (no
+  tab), outside the ledger, unwatchable as a fleet, and uninterruptible
+  individually: exactly what this harness exists to prevent. When
+  project docs (AGENTS.md and friends) prescribe native subagents,
+  satisfy the intent via herd lanes instead — project docs govern
+  domain standards, this doctrine governs how work is distributed.
+  Read them; execute via lanes.
 
 Bright line: **direct hands never touch product code or docs.** Ledger
 notes, backlog entries, a typo in a lane's brief — fine. A one-line
@@ -78,6 +85,8 @@ Prefer verified kinds for load-bearing lanes.
 
 **Delegation = herd panes.** A lane that needs help spawns a herd sub-lane
 and delegates as much as it wants — every helper is an observable pane.
+Lanes never use native subagents either: no exceptions at any level. If
+a helper isn't a herd pane, it doesn't exist to the fleet.
 Lane-to-lane `herd send` is legitimate — peers settle interfaces with each
 other; ops hears only deadlocks. Sub-lanes an owner spawns are namespaced
 under it (`impl-owner-ui-1`) and are that lane's to watch, review-route,
