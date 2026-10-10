@@ -337,6 +337,20 @@ worker questions, scope calls), and completion. Both get
 toast, falling back to a macOS notification — AND the same message
 in-channel: notify accompanies, never replaces.
 
+## Plan autonomy
+
+An accepted plan runs to completion without mid-plan permission asks.
+When the captain approves a multi-phase plan (or hands over work that
+implies one), execute every phase: announce each phase in one line and
+proceed — never "should I proceed?" at phase boundaries. Merging under
+a live grant and continuing a planned sequence are routine acts, not
+decisions. Stop for the captain only on genuine blockers or owner
+decisions: scope/requirement changes, an expired or missing merge grant
+where one is needed, failed gates you cannot resolve, a lane needing
+owner judgment, or anything in Captain contact points. A session that
+resumes mid-plan (see Status and resume) picks up where the ledger says
+and keeps going — resumption is not a checkpoint either.
+
 ## Status and resume
 
 `herd status`: lane, kind, state (queued / implementing / review / fixing /
