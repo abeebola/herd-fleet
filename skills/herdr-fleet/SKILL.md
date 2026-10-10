@@ -156,9 +156,10 @@ moving — re-arm the watch, don't escalate. Size fix-round timeouts to the
 handback: 8+ findings or an engine rewrite → `--timeout 3600`.
 
 New-backend check: the REPORT-END lone-line token is proven on muse and
-pi/DeepSeek lanes; on the first live lane of any other backend, confirm
-the token surfaces in scrollback — if the TUI hides it, fall back to that
-backend's transcript read (see Backend notes).
+pi/DeepSeek lanes via full herd round-trips (2026-10-08); on the first
+live lane of any other backend, confirm the token surfaces in scrollback
+— if the TUI hides it, fall back to that backend's transcript read (see
+Backend notes).
 
 Every worker prompt carries:
 
@@ -168,6 +169,10 @@ Every worker prompt carries:
 - "For exploration/search subagents use your backend's low tier (see
   Backend notes) — the floor; keep your own tier for reasoning and
   synthesis."
+- Never write "and nothing else" without exempting the report footer —
+  strict models drop the token to satisfy it (observed: deepseek-flash
+  treated the footer as a conflicting injection). The footer always
+  still applies; say so when the brief is strict.
 
 (Report-footer and sentinel are herd's job — don't add your own.)
 
