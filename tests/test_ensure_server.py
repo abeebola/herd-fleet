@@ -316,6 +316,15 @@ class EnsureServerTests(HerdBase):
         self.assertNotIn("reclaimed", out)
         self.assertTrue(any(c[:2] == ("tab", "create") for c in calls))
 
+    def test_muse_roster_runs_unsandboxed(self):
+        # The daemon socket sits outside any sandbox; a sandboxed muse
+        # agent cannot drive herd at all (observed: Operation not
+        # permitted on every daemon call, with escalation unavailable
+        # because approval is off). Approval is already off, so the
+        # sandbox subtracts capability without adding containment the
+        # fleet relies on (containment is worktrees + review gates).
+        self.assertIn("--disable-sandbox", self.herd.KIND_ARGS["muse"])
+
     def test_set_needs_no_server(self):
         self.write_ledger({"ship_mode": "scratch", "lanes": {}})
         code, out, err = self.run_cmd(self.herd.cmd_set,

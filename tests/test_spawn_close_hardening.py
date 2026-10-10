@@ -9,6 +9,27 @@ from unittest import mock
 from test_worktree_profile_and_land import HerdBase, run_git
 
 
+class StatusAgentColumn(HerdBase):
+    def test_status_shows_agent_lifecycle_state(self):
+        self.write_ledger({"ship_mode": "scratch", "lanes": {
+            "w1": {"kind": "muse", "state": "implementing", "task": "t1"},
+            "w2": {"kind": "pi", "state": "implementing", "task": "t2"}}})
+        live = {"w1": {"name": "w1", "agent": "muse",
+                       "agent_status": "working"}}
+        out = io.StringIO()
+        with mock.patch.object(self.herd, "live_agents", lambda: live), \
+                mock.patch.object(self.herd, "ensure_server",
+                                  lambda: False), \
+                contextlib.redirect_stdout(out):
+            self.herd.cmd_status([])
+        text = out.getvalue()
+        w1 = next(ln for ln in text.splitlines() if ln.startswith("w1"))
+        self.assertIn("live", w1)
+        self.assertIn("working", w1)
+        w2 = next(ln for ln in text.splitlines() if ln.startswith("w2"))
+        self.assertIn("DEAD", w2)
+
+
 class HomeLedgerGuard(HerdBase):
     def use_home_as_project(self):
         home = Path(self.tmp.name) / "guarded-home"

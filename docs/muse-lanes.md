@@ -6,6 +6,7 @@
 |---|---|
 | `--trust-workspace` | Pre-seeds workspace trust for the run. Without it the lane blocks on muse's trust dialog (observed: herdr reports the pane `blocked`). Does not persist trust. |
 | `--disable-approval` | Prevents routine tool-approval dialogs so lanes don't stall. Drop it to fail closed per the dialog doctrine (orchestrator answers by hand). |
+| `--disable-sandbox` | Required: the daemon socket sits outside any sandbox, so a sandboxed agent fails every herd/herdr call with `Operation not permitted` — and with approval off there is no escalation path (observed on a live ops session). Fleet containment is worktrees + review gates, not the sandbox. |
 | `--reasoning-effort high` | Tier for owner/peer/reviewer lanes (also the CLI default; stated explicitly so tiering is visible in one place). Scouts override with `low`. |
 
 Other verified-useful `muse` surfaces for lanes and the orchestrator:

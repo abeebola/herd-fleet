@@ -92,9 +92,9 @@ class WatchLiveness(HerdBase):
         quiet = "finished report without footer"
         code, out, err, herdr = self.run_watch(
             ["w1", "--nudge-after", "60", "--timeout", "120"],
-            [quiet] * 12 + ["do NOT reply to this message",
+            [quiet] * 13 + ["do NOT reply to this message",
                             quiet + "\n" + self.token + "\n"],
-            ["idle"] * 13)
+            ["working"] + ["idle"] * 13)
 
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(json.loads(out)["ok"])
@@ -143,8 +143,8 @@ class WatchLiveness(HerdBase):
         quiet = "already nudged"
         code, _, err, herdr = self.run_watch(
             ["w1", "--nudge-after", "60", "--timeout", "120"],
-            [quiet] * 12 + [quiet + "\n" + self.token + "\n"],
-            ["done"] * 13)
+            [quiet] * 13 + [quiet + "\n" + self.token + "\n"],
+            ["working"] + ["done"] * 13)
 
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.real_calls(herdr), [])
@@ -160,9 +160,9 @@ class WatchLiveness(HerdBase):
                                        (0, {})])
         code, _, err, herdr = self.run_watch(
             ["w1", "--nudge-after", "60", "--timeout", "120"],
-            [quiet] * 12 + ["do NOT reply to this message",
+            [quiet] * 13 + ["do NOT reply to this message",
                             quiet + "\n" + self.token + "\n"],
-            ["idle"] * 13, herdr)
+            ["working"] + ["idle"] * 13, herdr)
 
         self.assertEqual((code, err), (0, ""))
         prompts = [call.args for call in herdr.call_args_list
@@ -175,10 +175,10 @@ class WatchLiveness(HerdBase):
         original_echo = "original prompt says token " + self.token
         code, _, err, herdr = self.run_watch(
             ["w1", "--nudge-after", "60", "--timeout", "120"],
-            ([quiet] * 12 + [original_echo] * 3
+            ([quiet] * 13 + [original_echo] * 3
              + ["do NOT reply to this message",
                 quiet + "\n" + self.token + "\n"]),
-            ["idle"])
+            ["working", "idle"])
 
         self.assertEqual((code, err), (0, ""))
         prompts = [call.args for call in herdr.call_args_list
@@ -191,7 +191,7 @@ class WatchLiveness(HerdBase):
         with mock.patch.object(self.herd, "mutate",
                                wraps=self.herd.mutate) as mutate:
             code, _, _, herdr = self.run_watch(
-                ["w1", "--nudge-after", "60", "--timeout", "120"], ["quiet"], ["idle"], herdr)
+                ["w1", "--nudge-after", "60", "--timeout", "120"], ["quiet"], ["working", "idle"], herdr)
 
         self.assertEqual(code, 4)
         self.assertEqual(mutate.call_count, 1)
@@ -249,7 +249,7 @@ class WatchLiveness(HerdBase):
                           reviews=1)
                 code, out, err, _ = self.run_watch(
                     ["w1", "--nudge-after", "60", "--timeout", "60"], ["review complete"] * 12,
-                    ["idle"] * 12)
+                    ["working"] + ["idle"] * 11)
                 self.assertEqual((code, out), (4, ""))
                 result = json.loads(err)
                 self.assertEqual(result["reason"], "timeout")
@@ -275,9 +275,9 @@ class WatchLiveness(HerdBase):
         quiet = "plain report without footer"
         code, out, err, herdr = self.run_watch(
             ["w1", "--nudge-after", "60", "--timeout", "120"],
-            [quiet] * 12 + ["do NOT reply to this message",
+            [quiet] * 13 + ["do NOT reply to this message",
                             quiet + "\n" + token + "\n"],
-            ["idle"] * 13)
+            ["working"] + ["idle"] * 13)
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn("reason", json.loads(out))
         self.assertTrue(findings.endswith("findings-w1-1.json"))
@@ -322,7 +322,7 @@ class WatchLiveness(HerdBase):
         tails = [f"spinner rendering {poll}" for poll in range(12)]
         herdr = self.failing_herdr("eaten")
         code, _, err, herdr = self.run_watch(
-            ["w1", "--nudge-after", "60", "--timeout", "60"], tails, ["done"], herdr,
+            ["w1", "--nudge-after", "60", "--timeout", "120"], tails, ["working", "done"], herdr,
             revisions=[861])
 
         self.assertEqual(code, 4)
@@ -431,18 +431,28 @@ class WatchLiveness(HerdBase):
             reads[lane] += 1
             if lane == "a":
                 return "a still working"
-            if reads[lane] <= 12:
+            if reads[lane] <= 13:
                 return "b quiet"
-            if reads[lane] == 13:
+            if reads[lane] == 14:
                 return "do NOT reply to this message"
             return "b report\nREPORT-END-b\n"
+
+        b_status_calls = 0
+
+        def status(lane, *_a):
+            nonlocal b_status_calls
+            if lane == "a":
+                return "working"
+            b_status_calls += 1
+            # b works its first poll (movement), then idles: the nudge
+            # path requires a lane that moved, not a parked one.
+            return "working" if b_status_calls == 1 else "idle"
 
         herdr = mock.Mock(return_value=(0, {}))
         out, err, code = io.StringIO(), io.StringIO(), 0
         with mock.patch.object(self.herd, "read_pane", side_effect=read), \
                 mock.patch.object(self.herd, "agent_status",
-                                  side_effect=lambda lane, *_a:
-                                  "working" if lane == "a" else "idle"), \
+                                  side_effect=status), \
                 mock.patch.object(self.herd, "herdr", herdr), \
                 mock.patch.object(self.herd, "notify"), \
                 mock.patch.object(self.herd.time, "time", side_effect=clock.time), \
@@ -467,17 +477,18 @@ class WatchLiveness(HerdBase):
 
     def test_no_nudge_before_default_threshold(self):
         self.lane()
-        code, out, _err, herdr = self.run_watch(
-            ["w1", "--timeout", "300"], ["quiet"], ["idle"], revisions=[7])
+        code, out, err, herdr = self.run_watch(
+            ["w1", "--timeout", "300"], ["quiet"], ["working", "idle"], revisions=[7])
         self.assertEqual(code, 4)
         self.assertFalse([c for c in herdr.call_args_list
                           if c.args[:2] == ("agent", "prompt")])
         self.assertNotIn("nudged_token", self.read_ledger()["lanes"]["w1"])
+        self.assertEqual(json.loads(err)["reason"], "timeout")
 
     def test_nudge_after_default_threshold_fires(self):
         self.lane()
         code, out, _err, herdr = self.run_watch(
-            ["w1", "--timeout", "900"], ["quiet"], ["idle"], revisions=[7])
+            ["w1", "--timeout", "900"], ["quiet"], ["working", "idle"], revisions=[7])
         self.assertEqual(code, 4)
         prompts = [c.args[3] for c in herdr.call_args_list
                    if c.args[:2] == ("agent", "prompt")]
@@ -489,24 +500,53 @@ class WatchLiveness(HerdBase):
         self.assertEqual(self.read_ledger()["lanes"]["w1"]["nudged_token"],
                          self.token)
 
+    def test_idle_no_report_fires_for_parked_lane(self):
+        self.lane()
+        code, out, err, herdr = self.run_watch(
+            ["w1", "--nudge-after", "60", "--timeout", "600"],
+            ["quiet"] * 20, ["idle"] * 20)
+        self.assertEqual(code, 4)
+        result = json.loads(err)
+        self.assertEqual(result["reason"], "idle-no-report")
+        self.assertFalse(result["advanced"])
+        self.assertEqual(result["agent_status"], "idle")
+        self.assertFalse([c for c in herdr.call_args_list
+                          if c.args[:2] == ("agent", "prompt")])
+        self.assertNotIn("nudged_token",
+                         self.read_ledger()["lanes"]["w1"])
+
+    def test_moved_lane_gets_nudge_not_idle_no_report(self):
+        self.lane()
+        code, out, err, herdr = self.run_watch(
+            ["w1", "--nudge-after", "60", "--timeout", "120"],
+            ["starting"] + ["quiet"] * 20, ["idle"] * 21)
+        prompts = [c for c in herdr.call_args_list
+                   if c.args[:2] == ("agent", "prompt")]
+        self.assertTrue(prompts)
+        self.assertEqual(code, 4)
+        self.assertEqual(json.loads(err)["reason"], "timeout")
+
     def test_no_nudge_flag_never_nudges(self):
         self.lane()
-        code, out, _err, herdr = self.run_watch(
+        code, out, err, herdr = self.run_watch(
             ["w1", "--no-nudge", "--nudge-after", "60", "--timeout", "600"],
             ["quiet"], ["idle"], revisions=[7])
         self.assertEqual(code, 4)
         self.assertFalse([c for c in herdr.call_args_list
                           if c.args[:2] == ("agent", "prompt")])
+        # exemption covers the stall signal too: plain timeout, not idle-no-report
+        self.assertEqual(json.loads(err)["reason"], "timeout")
 
     def test_spawn_no_nudge_recorded_in_ledger_disables_nudge(self):
         self.lane(no_nudge=True)
-        code, out, _err, herdr = self.run_watch(
+        code, out, err, herdr = self.run_watch(
             ["w1", "--nudge-after", "60", "--timeout", "600"],
             ["quiet"], ["idle"], revisions=[7])
         self.assertEqual(code, 4)
         self.assertFalse([c for c in herdr.call_args_list
                           if c.args[:2] == ("agent", "prompt")])
         self.assertNotIn("nudged_token", self.read_ledger()["lanes"]["w1"])
+        self.assertEqual(json.loads(err)["reason"], "timeout")
 
     def test_help_explains_advanced_timeout_rearm(self):
         out = io.StringIO()

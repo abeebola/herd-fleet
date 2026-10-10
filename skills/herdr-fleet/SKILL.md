@@ -100,7 +100,9 @@ and tear down — the orchestrator sees only the parent's report. Sub-lane
 low medium high xhigh max ultra; default high). Trust/approvals:
 `--trust-workspace` (required — without it the lane blocks on a trust
 dialog), `--disable-approval` (drop it to fail closed on approval
-dialogs). Transcript fallback: `muse export`. Skill install:
+dialogs), `--disable-sandbox` (required — the daemon socket sits
+outside any sandbox, so a sandboxed agent cannot drive herd at all).
+Transcript fallback: `muse export`. Skill install:
 `muse skills install --scope user` (bootstrap does this).
 
 **pi.** Models: `--model provider/id`, provider inferred from the prefix
@@ -119,8 +121,11 @@ its report to a file. Skill install: symlink this skill dir into
 per-kind launch flags (single source: `KIND_ARGS` in `bin/herd`) —
 approvals and trust are set at launch so routine dialogs are prevented.
 muse lanes launch with `--trust-workspace --disable-approval
---reasoning-effort high`: without `--trust-workspace` the lane blocks on
-muse's workspace-trust dialog (verified). Drop `--disable-approval` to
+--disable-sandbox --reasoning-effort high`: without `--trust-workspace`
+the lane blocks on muse's workspace-trust dialog (verified), and without
+`--disable-sandbox` the lane cannot reach the daemon socket at all
+(observed: `Operation not permitted` on every herd/herdr call, with no
+escalation path because approval is off). Drop `--disable-approval` to
 fail closed on approval dialogs instead. pi lanes launch with `--approve
 --tui-mode regular` plus the model route via spawn-level `--model`
 (`--model deepseek/deepseek-flash`); regular TUI
@@ -177,7 +182,11 @@ reason `already-reported`; a newer send supersedes an attached watch with
 a fast `superseded` failure; a deliberately closed lane returns reason
 `closed`, not a crash. Escalation exits: 2 agent gone, 3 dialog, 4 timeout
 — all self-notify, so a stalled lane is never silent; on a timeout that is
-not `advanced:true` (below), escalate rather than looping. On exit 3,
+not `advanced:true` (below), escalate rather than looping. Exit 4 reason
+`idle-no-report` (ready, nothing delivered, never moved — 12 quiet polls)
+means the lane is parked, not slow: read the pane, refocus or resend, then
+re-attach; never re-arm blindly and never nudge it into reporting.
+`--no-nudge` lanes never emit it. On exit 3,
 answer the dialog yourself (`herdr agent send-keys`), confirm the pane
 moved, re-attach — only questions you cannot answer go to the captain:
 zero captain involvement is the bar, zero orchestrator involvement is not.
@@ -212,6 +221,13 @@ Every worker prompt carries:
   strict models drop the token to satisfy it (observed: deepseek-flash
   treated the footer as a conflicting injection). The footer always
   still applies; say so when the brief is strict.
+- If the project's rules ask the lane for a read-back first: the
+  read-back is the lane's FIRST message, carries NO report token, and
+  the lane continues into the brief immediately without waiting for a
+  reply (owners: repeat this in every sub-brief you write). A read-back
+  that looks like the whole task stalls the lane, and a token in any
+  non-final message completes the watch early (observed: lane delivered
+  read-back + token, then sat idle until nudged).
 
 (Report-footer and sentinel are herd's job — don't add your own.)
 

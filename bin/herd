@@ -28,7 +28,11 @@ KIND_ARGS = {
     # (--trust-workspace; without it the lane blocks on a trust dialog),
     # so pretrust() needs no muse case. Drop --disable-approval to fail
     # closed on approval dialogs instead of auto-approving lane tool calls.
-    "muse": ["--trust-workspace", "--disable-approval",
+    # --disable-sandbox is load-bearing: the daemon socket sits outside
+    # any sandbox, so a sandboxed agent fails every herd/herdr call with
+    # Operation not permitted — and with approval off there is no
+    # escalation path (observed on a live ops session).
+    "muse": ["--trust-workspace", "--disable-approval", "--disable-sandbox",
              "--reasoning-effort", "high"],
     "claude": ["--model", "claude-fable-5", "--effort", "high",
                "--permission-mode", "bypassPermissions"],
@@ -1051,9 +1055,11 @@ def cmd_watch(argv):
               "[--no-nudge]\n\n"
               "Default timeout: 1200s. An idle lane with no report token is "
               "nudged once after --nudge-after seconds of quiet (default 600); "
+              "a lane ready with no report and no movement exits 4 reason "
+              "idle-no-report after 12 quiet polls instead of being nudged. "
               "--no-nudge (or `herd spawn --no-nudge`, for orchestrator / "
               "pseudo-orchestrator lanes that idle on their own sub-lanes) "
-              "never nudges.\n"
+              "never nudges and never reports idle-no-report.\n"
               "exit 4 with advanced:true = re-arm, not escalate; fix rounds "
               "with 8+ findings or an engine rewrite → --timeout 3600")
         return
@@ -1109,6 +1115,7 @@ def cmd_watch(argv):
             "no_nudge": no_nudge or bool(rec.get("no_nudge")),
             "blocked_polls": 0,
             "idle_polls": 0,
+            "moved": False,  # any active status or sample advancement seen
             "history": [],  # last 3 (status, revision, tail) samples
         }
 
@@ -1221,6 +1228,9 @@ def cmd_watch(argv):
             quiet = (st in {"idle", "done"}
                      and (len(hist) < 2 or not advanced(hist[-2], hist[-1])))
             watch["idle_polls"] = watch["idle_polls"] + 1 if quiet else 0
+            if st not in (None, "idle", "done") or (
+                    len(hist) >= 2 and advanced(hist[-2], hist[-1])):
+                watch["moved"] = True
             if (watch["idle_polls"] >= idle_poll_limit
                     and not watch["consumed"] and not sentinel_present):
                 if (rec.get("findings_token") == watch["token"]
@@ -1228,6 +1238,20 @@ def cmd_watch(argv):
                     if finish(lane, watch, st, tail, "findings-file"):
                         return
                     continue
+                if not watch["no_nudge"] and not watch["moved"]:
+                    # Ready with nothing delivered and never moved: the
+                    # lane is parked, not slow — fail fast so the
+                    # orchestrator refocuses instead of coaxing a bogus
+                    # report out of it. Lanes that worked get the nudge
+                    # path below; --no-nudge lanes idle by design.
+                    notify(f"lane {lane} needs you",
+                           "idle with no report and no movement",
+                           "request")
+                    die(f"lane {lane} idle with no report after "
+                        f"{watch['idle_polls']} quiet polls and no movement; "
+                        "refocus or resend, then re-attach", 4, lane=lane,
+                        reason="idle-no-report", agent_status=st,
+                        advanced=False, tail=tail[-3000:])
                 if (not watch["nudged"] and not watch["no_nudge"]
                         and watch["idle_polls"] >= nudge_poll_limit):
                     nudge(lane, watch)
@@ -1264,8 +1288,9 @@ def cmd_status(_argv):
     for lane, rec in led["lanes"].items():
         a = alive.get(lane)
         liveness = "live" if a and a["agent"] == rec["kind"] else "DEAD"
+        agent_st = (a or {}).get("agent_status", "-")
         rows.append(f"{lane:16} {rec['kind']:7} {rec.get('state','?'):14} "
-                    f"{liveness:5} task: {rec.get('task','-')}")
+                    f"{liveness:5} {agent_st:8} task: {rec.get('task','-')}")
     print(f"ship_mode: {led.get('ship_mode', 'scratch')}")
     print("\n".join(rows) if rows else "no lanes")
 
