@@ -20,10 +20,12 @@ class EnsureServerTests(HerdBase):
 
         def fake_herdr(*args):
             self.calls.append(args)
-            if args[:2] == ("status", "server"):
+            if args[:2] == ("agent", "list"):
                 if self.server_up:
-                    return 0, {"raw": "status: running\n"}
-                return 1, {"raw": "cannot connect to server"}
+                    return 0, {"result": {"agents": []}}
+                return 1, {"error": {
+                    "code": "server_not_running",
+                    "message": "no herdr server is running"}}
             if args[:2] == ("tab", "create"):
                 return 0, {"result": {"root_pane": {"pane_id": "p1"},
                                       "tab": {"tab_id": "t1"}}}
@@ -55,6 +57,15 @@ class EnsureServerTests(HerdBase):
 
     def test_noop_when_server_already_up(self):
         self.assertFalse(self.herd.ensure_server())
+        self.assertEqual(self.boots, 0)
+
+    def test_other_errors_fail_open_without_booting(self):
+        def busy(*args):
+            if args[:2] == ("agent", "list"):
+                return 1, {"error": {"code": "agent_not_found"}}
+            return 0, {}
+        with mock.patch.object(self.herd, "herdr", busy):
+            self.assertFalse(self.herd.ensure_server())
         self.assertEqual(self.boots, 0)
 
     def test_boots_when_down_then_reports_up(self):
@@ -117,7 +128,7 @@ class EnsureServerTests(HerdBase):
         code, out, err = self.run_cmd(self.herd.cmd_set,
                                       ["ship_mode", "merge"])
         self.assertEqual(code, 0, err)
-        self.assertFalse(any(c[:2] == ("status", "server")
+        self.assertFalse(any(c[:2] == ("agent", "list")
                              for c in self.calls))
 
 

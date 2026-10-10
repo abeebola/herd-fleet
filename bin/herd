@@ -165,11 +165,18 @@ SERVER_BOOT_TIMEOUT = 15  # seconds to wait for a booted server to answer
 
 
 def server_up():
+    # `status server` always exits 0 (it reports "not running" as text),
+    # so probe the JSON API instead: a missing server fails `agent list`
+    # with error.code == "server_not_running". Any other failure fails
+    # open — downstream calls surface the real error, and we never boot
+    # a redundant server over a live one.
     try:
-        rc, _ = herdr("status", "server")
+        rc, d = herdr("agent", "list")
     except FileNotFoundError:
         return False
-    return rc == 0
+    if rc == 0:
+        return True
+    return d.get("error", {}).get("code") != "server_not_running"
 
 
 def _boot_server():

@@ -42,9 +42,9 @@ class WatchLiveness(HerdBase):
 
     @staticmethod
     def real_calls(herdr):
-        """Socket calls other than the ensure_server status probe."""
+        """Socket calls other than the ensure_server probe."""
         return [c for c in herdr.call_args_list
-                if c.args[:2] != ("status", "server")]
+                if c.args[:2] != ("agent", "list")]
 
     def run_watch(self, argv, tails, statuses, herdr=None, revisions=None):
         clock = Clock()

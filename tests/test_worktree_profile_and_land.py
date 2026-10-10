@@ -49,16 +49,21 @@ class HerdBase(unittest.TestCase):
                           ("LEDGER", str(self.repo / ".herd" / "ledger.json")),
                           ("WORKTREES", str(root / "worktrees"))]:
             setattr(self.herd, attr, val)
-        # Default herdr double: answers the ensure_server probe as up and
-        # delegates everything else to the real binary, so tests that never
-        # stubbed herdr behave exactly as before (and never boot). Tests
-        # needing full control re-patch herdr themselves.
+        # Default herdr double: delegates to the real binary, except the
+        # no-server error on the ensure_server probe becomes an empty
+        # agent list — so tests that never stubbed herdr behave exactly
+        # as before on a live machine, and see an empty (never booting)
+        # server on a server-less one. Tests needing full control
+        # re-patch herdr themselves.
         real_herdr = self.herd.herdr
 
         def default_herdr(*args):
-            if args[:2] == ("status", "server"):
+            rc, d = real_herdr(*args)
+            if (args[:2] == ("agent", "list") and rc != 0
+                    and d.get("error", {}).get("code")
+                    == "server_not_running"):
                 return 0, {}
-            return real_herdr(*args)
+            return rc, d
 
         p = mock.patch.object(self.herd, "herdr", default_herdr)
         p.start()
@@ -75,10 +80,10 @@ class HerdBase(unittest.TestCase):
 
     @staticmethod
     def failing_herdr(raw):
-        """A running server whose agent calls fail: answers the status
-        probe as up, fails everything else with `raw`."""
+        """A running server whose agent calls fail: answers the
+        ensure_server probe as up, fails everything else with `raw`."""
         def fake(*args):
-            if args[:2] == ("status", "server"):
+            if args[:2] == ("agent", "list"):
                 return 0, {}
             return 1, {"raw": raw}
         return mock.Mock(side_effect=fake)
