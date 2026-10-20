@@ -96,7 +96,14 @@ and tear down — the orchestrator sees only the parent's report. Sub-lane
 
 ## Backend notes
 
-**muse.** Tiers: `--reasoning-effort low|high` (full range: none minimal
+**muse.** Models: `herd ops` and reviewer lanes default to
+`muse-wonder-1.0` with `--contributor-mode on` (the contributor tier,
+pinned at launch — never left to the saved setting); implementing lanes
+(`impl-*`, `frontend*`, `fix-*` — fix rounds included) default to
+`muse-spark-1.3-contributor`, and they are the only lanes on Spark.
+Override per launch with `--model <id>` (and `--reasoning-effort <tier>`
+for muse spawn/ops); the override replaces the default outright.
+Tiers: `--reasoning-effort low|high` (full range: none minimal
 low medium high xhigh max ultra; default high). Trust/approvals:
 `--trust-workspace` (required — without it the lane blocks on a trust
 dialog), `--disable-approval` (drop it to fail closed on approval
@@ -121,7 +128,9 @@ its report to a file. Skill install: symlink this skill dir into
 per-kind launch flags (single source: `KIND_ARGS` in `bin/herd`) —
 approvals and trust are set at launch so routine dialogs are prevented.
 muse lanes launch with `--trust-workspace --disable-approval
---disable-sandbox --reasoning-effort high`: without `--trust-workspace`
+--disable-sandbox --reasoning-effort high` plus the role's default model
+above (Wonder + contributor mode, or Spark contributor for implementing
+lanes): without `--trust-workspace`
 the lane blocks on muse's workspace-trust dialog (verified), and without
 `--disable-sandbox` the lane cannot reach the daemon socket at all
 (observed: `Operation not permitted` on every herd/herdr call, with no
