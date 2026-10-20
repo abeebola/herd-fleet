@@ -9,6 +9,22 @@
 | `--disable-sandbox` | Required: the daemon socket sits outside any sandbox, so a sandboxed agent fails every herd/herdr call with `Operation not permitted` — and with approval off there is no escalation path (observed on a live ops session). Fleet containment is worktrees + review gates, not the sandbox. |
 | `--reasoning-effort high` | Tier for owner/peer/reviewer lanes (also the CLI default; stated explicitly so tiering is visible in one place). Scouts override with `low`. |
 
+Model defaults are applied by `herd ops`/`herd spawn`, not `KIND_ARGS`
+(ops and lanes need different models from the same kind):
+
+| Who | Default model | Notes |
+|---|---|---|
+| Orchestrator (`herd ops`) | `muse-wonder-1.0` + `--contributor-mode on` | Contributor mode is pinned explicitly — plain Wonder otherwise follows the saved `contributor_mode_enabled` setting. Effort `high`. |
+| Implementing lanes (`impl-*`, `frontend*`, `fix-*`, incl. fix rounds) | `muse-spark-1.3-contributor` | The only lanes on Spark. |
+| Reviewer and all other lanes (`review-*`, `scout-*`, …) | `muse-wonder-1.0` + `--contributor-mode on` | Reviewers never run Spark. |
+
+Override any of them per launch: `herd spawn <lane> --kind muse
+--model <id> [--reasoning-effort <tier>]`, or `herd ops --model <id>
+[--reasoning-effort <tier>]`. The override replaces the default pair
+outright (never a duplicate flag); the effective model is recorded in the
+ledger and the spawn output. Fix rounds keep Spark because they are sent
+to the existing implementing lane (or spawned under a `fix-*` name).
+
 Other verified-useful `muse` surfaces for lanes and the orchestrator:
 
 - `muse exec --json` — headless one-shot with JSONL events (orchestrator-side

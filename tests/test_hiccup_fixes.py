@@ -96,6 +96,54 @@ class SpawnHiccups(HerdBase):
         self.assertEqual(result["model"], "deepseek/deepseek-flash")
         self.assertTrue(result["model_verified"])
 
+    def test_muse_impl_lane_defaults_to_spark_contributor(self):
+        code, out, err = self.spawn(["impl-owner-a", "--kind", "muse"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1],
+                         "muse-spark-1.3-contributor")
+        self.assertEqual(call[call.index("--reasoning-effort") + 1], "high")
+        self.assertNotIn("--contributor-mode", call)
+        result = json.loads(out)
+        self.assertEqual(result["model"], "muse-spark-1.3-contributor")
+        self.assertEqual(self.read_ledger()["lanes"]["impl-owner-a"]["model"],
+                         "muse-spark-1.3-contributor")
+
+    def test_muse_fix_lane_also_defaults_to_spark_contributor(self):
+        code, out, err = self.spawn(["fix-round-1", "--kind", "muse"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--model") + 1],
+                         "muse-spark-1.3-contributor")
+
+    def test_muse_review_lane_defaults_to_wonder_contributor_tier(self):
+        code, out, err = self.spawn(["review-a", "--kind", "muse"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
+        self.assertEqual(call[call.index("--contributor-mode") + 1], "on")
+        self.assertEqual(json.loads(out)["model"], "muse-wonder-1.0")
+
+    def test_muse_non_impl_lane_defaults_to_wonder_not_spark(self):
+        code, out, err = self.spawn(["scout-a", "--kind", "muse"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
+
+    def test_muse_model_and_effort_overrides_replace_defaults(self):
+        code, out, err = self.spawn(
+            ["impl-a", "--kind", "muse", "--model", "muse-wonder-1.0",
+             "--reasoning-effort", "low"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(call[call.index("--reasoning-effort") + 1], "low")
+        self.assertEqual(json.loads(out)["model"], "muse-wonder-1.0")
+
     def test_truly_unknown_flag_still_fails(self):
         code, out, err = self.spawn(["lane", "--kind", "pi", "--bogus"])
         self.assertEqual((code, out), (1, ""))

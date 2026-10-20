@@ -56,10 +56,36 @@ class OpsTests(HerdBase):
         call = self.start_call()
         self.assertIn("muse", call)
         self.assertEqual(call[2], "ops")
+        # Orchestrator default: wonder on the contributor tier (contributor
+        # mode is passed explicitly, not left to the saved setting), high.
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
+        self.assertEqual(call.count("--contributor-mode"), 1)
+        self.assertEqual(call[call.index("--contributor-mode") + 1], "on")
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(call[call.index("--reasoning-effort") + 1], "high")
         prompt = call[-1]
         self.assertIn("herdr-fleet skill", prompt)
         self.assertIn("preflight", prompt)
         self.assertIn("ops", self.tab_call())  # tab labeled ops
+
+    def test_ops_muse_model_and_effort_overrides_replace_defaults(self):
+        code, out, err = self.ops(
+            ["--model", "muse-spark-1.2", "--reasoning-effort", "low"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], "muse-spark-1.2")
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(call[call.index("--reasoning-effort") + 1], "low")
+        # An explicit model override replaces the whole default route.
+        self.assertNotIn("--contributor-mode", call)
+
+    def test_ops_model_after_kind_pi_still_routes(self):
+        code, out, err = self.ops(
+            ["--model", "deepseek/deepseek-flash", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("deepseek/deepseek-flash", self.start_call())
 
     def test_ops_pi_gets_skill_dir_and_model(self):
         code, out, err = self.ops(
@@ -93,10 +119,10 @@ class OpsTests(HerdBase):
         self.assertEqual(code, 1)
         self.assertIn("unknown arg --bogus", err)
 
-    def test_ops_model_rejected_for_muse(self):
-        code, out, err = self.ops(["--model", "x"])
+    def test_ops_model_rejected_for_claude(self):
+        code, out, err = self.ops(["--kind", "claude", "--model", "x"])
         self.assertEqual(code, 1)
-        self.assertIn("--model is only supported for --kind pi", err)
+        self.assertIn("--model is only supported for --kind muse|pi", err)
 
     def test_ops_missing_skill_dir_fails(self):
         with mock.patch.object(self.herd, "ops_skill_dir", lambda: None):

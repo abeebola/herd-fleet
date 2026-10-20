@@ -46,6 +46,41 @@ KIND_ARGS = {
     "pi": ["--approve", "--tui-mode", "regular"],
 }
 
+# HERD-FLEET: muse model defaults. The orchestrator and reviewer lanes run
+# Wonder on the contributor tier: the model id stays muse-wonder-1.0 and
+# contributor mode is passed explicitly (--contributor-mode on), because the
+# saved contributor_mode_enabled setting cannot be relied on. Implementing
+# lanes (impl-*/frontend*/fix-* names, including fix rounds) run the Spark
+# contributor model; every other lane defaults to Wonder. An explicit
+# spawn/ops --model always replaces the default route wholesale.
+MUSE_WONDER_MODEL = "muse-wonder-1.0"
+MUSE_IMPL_MODEL = "muse-spark-1.3-contributor"
+MUSE_IMPL_LANE_PREFIXES = ("impl-", "frontend", "fix-")
+
+
+def muse_lane_model(lane):
+    """Default muse model for a lane name: Spark contributor for lanes
+    that write code (owners, peers, frontend, fix rounds), Wonder for
+    reviewers, scouts, and any other lane."""
+    if lane.startswith(MUSE_IMPL_LANE_PREFIXES):
+        return MUSE_IMPL_MODEL
+    return MUSE_WONDER_MODEL
+
+
+def _with_flag(args, flag, value):
+    """args with every existing `flag <value>` pair removed, plus one
+    trailing `flag value` — an explicit route replaces, never duplicates
+    (muse rejects repeated single-value flags)."""
+    out = []
+    i = 0
+    while i < len(args):
+        if args[i] == flag:
+            i += 2 if i + 1 < len(args) and not args[i + 1].startswith("-") else 1
+        else:
+            out.append(args[i])
+            i += 1
+    return out + [flag, value]
+
 FOOTER = ("\n\nFinal message: plain markdown, no box-drawing tables. "
           "End it with a line containing only the token {tok} and nothing else.")
 
@@ -666,6 +701,7 @@ def cmd_spawn(argv):
     cwd, extra, use_worktree, profile = PROJECT, [], False, None
     no_nudge = False
     spawn_model = None
+    spawn_effort = None
     i = 1
     while i < len(argv):
         a = argv[i]
@@ -681,14 +717,19 @@ def cmd_spawn(argv):
             profile = argv[i + 1]; i += 2
         elif a == "--":
             extra = argv[i + 1:]; break
-        elif a == "--model" and kind == "pi" and "--model" not in baked:
-            # HERD-FLEET: pi bakes no --model (neutral roster), so a
+        elif a == "--model" and kind in ("pi", "muse") and "--model" not in baked:
+            # HERD-FLEET: pi bakes no --model (neutral roster) and neither
+            # does muse (its default is role-based, applied below), so a
             # spawn-level --model becomes the lane's model route. Provider
             # is inferred from the id prefix (verified), so no --provider
             # flag is needed at this level; extras can still add one.
             if i + 1 >= len(argv):
                 die("--model requires a value")
             spawn_model = argv[i + 1]; i += 2
+        elif a in ("--reasoning-effort", "--effort") and kind == "muse":
+            if i + 1 >= len(argv):
+                die(f"{a} requires a value")
+            spawn_effort = argv[i + 1]; i += 2
         elif a in baked:
             arity = baked[a]
             if arity and i + 1 >= len(argv):
@@ -744,8 +785,20 @@ def cmd_spawn(argv):
             out["warning"] = cwd_warning
         print(json.dumps(out))
         return
+    if kind == "muse" and spawn_model is None:
+        spawn_model = muse_lane_model(lane)
     kargs = KIND_ARGS.get(kind, []) + list(extra)
-    if spawn_model is not None:
+    if kind == "muse":
+        # The muse route replaces any baked/extra --model or effort pair
+        # rather than duplicating it (muse rejects repeated flags). The
+        # Wonder route also pins contributor mode on: plain wonder relies
+        # on the saved contributor setting, the fleet default must not.
+        kargs = _with_flag(kargs, "--model", spawn_model)
+        if spawn_effort is not None:
+            kargs = _with_flag(kargs, "--reasoning-effort", spawn_effort)
+        if spawn_model == MUSE_WONDER_MODEL:
+            kargs = _with_flag(kargs, "--contributor-mode", "on")
+    elif spawn_model is not None:
         # Spawn-level route rides last, so it wins over extras (matching
         # pi's own last-wins) and feeds the model verification below.
         kargs += ["--model", spawn_model]
@@ -804,14 +857,16 @@ def cmd_spawn(argv):
         rec["profile"] = profile
     if no_nudge:
         rec["no_nudge"] = True
-    if model_req:
-        rec["model"] = model_req
+    lane_model = spawn_model if kind in ("pi", "muse") else None
+    if lane_model:
+        rec["model"] = lane_model
     mutate(lambda led: led["lanes"].__setitem__(lane, rec))
     out = {"ok": True, "lane": lane, "pane": target["pane"],
            "tab": target["tab"], "cwd": target["cwd"],
            "branch": target["branch"]}
+    if lane_model:
+        out["model"] = lane_model
     if model_req:
-        out["model"] = model_req
         out["model_verified"] = model_ok
     if cwd_warning:
         out["warning"] = cwd_warning
@@ -881,6 +936,14 @@ def cmd_ops(argv):
     inherit the server environment (export keys before `herdr`).
     """
     kind, model, extra = "muse", None, None
+    effort = None
+    # Pre-scan --kind (up to --) so the --model/--reasoning-effort gates
+    # judge the final kind, not the default, whatever the arg order.
+    for j, arg in enumerate(argv):
+        if arg == "--":
+            break
+        if arg == "--kind" and j + 1 < len(argv):
+            kind = argv[j + 1]
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -893,11 +956,18 @@ def cmd_ops(argv):
             kind = argv[i + 1]
             i += 2
         elif a == "--model":
-            if kind != "pi":
-                die("--model is only supported for --kind pi")
+            if kind not in ("muse", "pi"):
+                die("--model is only supported for --kind muse|pi")
             if i + 1 >= len(argv):
                 die("--model requires a value")
             model = argv[i + 1]
+            i += 2
+        elif a in ("--reasoning-effort", "--effort"):
+            if kind != "muse":
+                die("--reasoning-effort is only supported for --kind muse")
+            if i + 1 >= len(argv):
+                die(f"{a} requires a value")
+            effort = argv[i + 1]
             i += 2
         else:
             die(f"unknown arg {a}")
@@ -917,6 +987,16 @@ def cmd_ops(argv):
         return
     kargs = list(KIND_ARGS.get(kind, []))
     if kind == "muse":
+        # Orchestrator default: Wonder on the contributor tier at high
+        # effort (KIND_ARGS bakes the effort). An explicit --model replaces
+        # the default; the contributor pin follows the Wonder model itself,
+        # so an explicit Wonder route gets it too.
+        ops_model = model if model is not None else MUSE_WONDER_MODEL
+        kargs = _with_flag(kargs, "--model", ops_model)
+        if effort is not None:
+            kargs = _with_flag(kargs, "--reasoning-effort", effort)
+        if ops_model == MUSE_WONDER_MODEL:
+            kargs = _with_flag(kargs, "--contributor-mode", "on")
         kargs.append(OPS_PROMPT)
     elif kind == "pi":
         skill = ops_skill_dir()
