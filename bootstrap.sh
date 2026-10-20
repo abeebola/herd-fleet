@@ -147,6 +147,13 @@ if ! have "$ORCHESTRATOR"; then
 fi
 have "$ORCHESTRATOR" || fail "$ORCHESTRATOR install did not land on PATH; re-run in a fresh shell."
 echo "    $(command -v "$ORCHESTRATOR")"
+# Warm up the backend so the launcher's first-use download happens here,
+# not inside the doctrine step below (a fresh-machine abort there used to
+# skip the herd link). `muse --version` needs no login: the launcher tries
+# the download unauthenticated first and only signs in if the CDN demands it.
+echo "    warming up $ORCHESTRATOR (first run can take a while to download)..."
+"$ORCHESTRATOR" --version \
+  || echo "    WARNING: '$ORCHESTRATOR --version' warm-up failed; continuing..."
 if [ "$ORCHESTRATOR" = "muse" ]; then
   echo "    NOTE: first run needs 'muse login' (browser) or META_API_KEY"
 else
@@ -167,22 +174,7 @@ herdr agent start --help 2>&1 | grep -q "$ORCHESTRATOR" \
   || fail "installed herdr has no $ORCHESTRATOR agent kind; check 'herdr update'."
 echo "    herdr $(herdr --version | awk '{print $2}') with $ORCHESTRATOR kind"
 
-echo "==> 3/4 installing orchestrator doctrine for $ORCHESTRATOR"
-if [ "$ORCHESTRATOR" = "muse" ]; then
-  muse skills install "$SKILL_DIR" --scope user --force
-  muse skills list --source user 2>/dev/null | grep -q "herdr-fleet" \
-    || fail "muse skill install did not stick"
-  echo "    muse user skill installed"
-else
-  mkdir -p "$HOME/.agents/skills"
-  ln -sfn "$SKILL_DIR" "$HOME/.agents/skills/herdr-fleet"
-  [ -f "$HOME/.agents/skills/herdr-fleet/SKILL.md" ] \
-    || fail "pi skill link broken"
-  echo "    pi skill linked: \$HOME/.agents/skills/herdr-fleet"
-  echo "    NOTE: force-load mid-session with /skill:herdr-fleet"
-fi
-
-echo "==> 4/4 putting herd on PATH"
+echo "==> 3/4 putting herd on PATH"
 TARGET="$HOME/.local/bin/herd"
 mkdir -p "$HOME/.local/bin"
 ln -sf "$REPO_DIR/bin/herd" "$TARGET"
@@ -190,8 +182,27 @@ case ":$PATH:" in
   *":$HOME/.local/bin:"*) ;;
   *) echo "    NOTE: add \$HOME/.local/bin to PATH to use herd anywhere" ;;
 esac
-{ "$TARGET" 2>&1 || true; } | grep -q "^usage: herd" || fail "herd link broken: $TARGET"
+{ "$TARGET" 2>&1 || true; } | grep -q "^usage: herd" || fail "step 3/4 (herd link) failed: $TARGET is not a working herd link; re-run ./bootstrap.sh."
 echo "    herd -> $TARGET"
+
+echo "==> 4/4 installing orchestrator doctrine for $ORCHESTRATOR"
+if [ "$ORCHESTRATOR" = "muse" ]; then
+  if ! muse skills install "$SKILL_DIR" --scope user --force; then
+    echo "    WARNING: first skill install failed; retrying once..." >&2
+    muse skills install "$SKILL_DIR" --scope user --force \
+      || fail "step 4/4 (muse doctrine) failed: the skill install did not succeed. Run 'muse login', then re-run ./bootstrap.sh."
+  fi
+  muse skills list --source user 2>/dev/null | grep -q "herdr-fleet" \
+    || fail "step 4/4 (muse doctrine) failed: muse skill install did not stick. Run 'muse login', then re-run ./bootstrap.sh."
+  echo "    muse user skill installed"
+else
+  mkdir -p "$HOME/.agents/skills"
+  ln -sfn "$SKILL_DIR" "$HOME/.agents/skills/herdr-fleet"
+  [ -f "$HOME/.agents/skills/herdr-fleet/SKILL.md" ] \
+    || fail "step 4/4 (pi doctrine) failed: pi skill link broken"
+  echo "    pi skill linked: \$HOME/.agents/skills/herdr-fleet"
+  echo "    NOTE: force-load mid-session with /skill:herdr-fleet"
+fi
 
 echo
 echo "Done. Next: run 'herdr', keep the first tab as the orchestrator ($ORCHESTRATOR),"
