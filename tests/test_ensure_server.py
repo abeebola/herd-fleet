@@ -7,6 +7,7 @@ to the TUI after a boot it performed itself."""
 import contextlib
 import io
 import json
+import os
 from unittest import mock
 
 from test_worktree_profile_and_land import HerdBase
@@ -117,7 +118,8 @@ class EnsureServerTests(HerdBase):
 
     def test_ops_attaches_on_adopt(self):
         self.agents["ops"] = {"name": "ops", "agent": "muse",
-                              "pane_id": "w1:p9", "tab_id": "w1:t9"}
+                              "pane_id": "w1:p9", "tab_id": "w1:t9",
+                              "cwd": str(self.repo)}
         attached = []
         with mock.patch.object(self.herd, "attach_tui",
                                lambda tab: attached.append(tab)):
@@ -214,7 +216,8 @@ class EnsureServerTests(HerdBase):
         made = [c for c in calls if c[:2] == ("workspace", "create")]
         self.assertEqual(len(made), 1)
         self.assertIn(str(self.repo), made[0])
-        self.assertIn("ops", made[0])
+        # Virgin-server retry labels the workspace tab with the scoped name.
+        self.assertIn(self.herd.ops_agent_name(), made[0])
         tabs = [c for c in calls if c[:2] == ("tab", "create")]
         self.assertEqual(len(tabs), 2)
         self.assertTrue(any(c[:2] == ("agent", "start") for c in calls))
@@ -332,6 +335,110 @@ class EnsureServerTests(HerdBase):
         self.assertEqual(code, 0, err)
         self.assertFalse(any(c[:2] == ("agent", "list")
                              for c in self.calls))
+
+
+class TuiSessionScopeTests(HerdBase):
+    """Each herdr session attaches its own viewer: another session's TUI
+    never blocks this session's attach (and vice versa)."""
+
+    def tui(self, ps_out, session=None):
+        out = mock.Mock()
+        out.stdout = ps_out
+        with mock.patch.object(self.herd, "subprocess") as sub, \
+                mock.patch.object(self.herd.os, "geteuid",
+                                  return_value=501):
+            sub.run.return_value = out
+            return self.herd.tui_attached(session)
+
+    def test_default_ignores_named_session_client(self):
+        ps = ("100 01:10:00 501 /opt/homebrew/bin/herdr server\n"
+              "200 00:10:00 501 /opt/homebrew/bin/herdr --session blue\n")
+        self.assertFalse(self.tui(ps))
+        self.assertTrue(self.tui(ps, "blue"))
+        self.assertFalse(self.tui(ps, "green"))
+
+    def test_named_ignores_default_client(self):
+        ps = "200 00:10:00 501 /opt/homebrew/bin/herdr\n"
+        self.assertTrue(self.tui(ps))
+        self.assertFalse(self.tui(ps, "blue"))
+
+    def test_session_server_never_counts_as_client(self):
+        ps = ("100 01:10:00 501 /opt/homebrew/bin/herdr server\n"
+              "101 01:10:00 501 /opt/homebrew/bin/herdr --session blue "
+              "server\n")
+        self.assertFalse(self.tui(ps))
+        self.assertFalse(self.tui(ps, "blue"))
+
+    def test_server_named_session_client_is_seen(self):
+        # A session literally named `server` still has a visible viewer;
+        # only the exact server argv is excluded as a daemon.
+        ps = "200 00:10:00 501 /opt/homebrew/bin/herdr --session server\n"
+        self.assertTrue(self.tui(ps, "server"))
+        self.assertFalse(self.tui(ps))
+        daemon = ("200 00:10:00 501 /opt/homebrew/bin/herdr "
+                  "--session server server\n")
+        self.assertFalse(self.tui(daemon, "server"))
+        self.assertFalse(self.tui(daemon))
+
+    def test_default_name_matches_plain_viewer(self):
+        # `--session default` addresses the default server, so its query
+        # sees the plain `herdr` viewer too.
+        ps = "200 00:10:00 501 /opt/homebrew/bin/herdr\n"
+        self.assertTrue(self.tui(ps, "default"))
+        ps = ("200 00:10:00 501 /opt/homebrew/bin/herdr\n"
+              "201 00:10:00 501 /opt/homebrew/bin/herdr --session default\n")
+        self.assertTrue(self.tui(ps, "default"))
+        self.assertTrue(self.tui(ps))
+
+    def attach(self, session=None, ps_out="", env_session=None):
+        calls = []
+        euid = self.herd.os.geteuid()
+        out = mock.Mock()
+        out.stdout = ps_out % euid if ps_out else ""
+        fake_os = mock.Mock()
+        fake_os.environ.get.side_effect = (
+            lambda k, d=None: env_session if k == "HERD_SESSION" else None)
+        fake_os.geteuid.return_value = euid
+        # The real tui_attached runs here: basename must behave.
+        fake_os.path.basename.side_effect = lambda p: os.path.basename(p)
+        fake_os.execvp = mock.Mock()
+        fake_sys = mock.Mock()
+        fake_sys.stdout.isatty.return_value = True
+        self.herd.CLI_SESSION = session
+        try:
+            with mock.patch.object(self.herd, "os", fake_os), \
+                    mock.patch.object(self.herd, "sys", fake_sys), \
+                    mock.patch.object(self.herd, "subprocess") as sub, \
+                    mock.patch.object(self.herd, "herdr",
+                                      lambda *a: (calls.append(a), (0, {}))[1]):
+                sub.run.return_value = out
+                self.herd.attach_tui("t9")
+        finally:
+            self.herd.CLI_SESSION = None
+        return fake_os.execvp, calls
+
+    def test_attach_proceeds_despite_other_session_viewer(self):
+        ps = "200 00:10:00 %s /opt/homebrew/bin/herdr --session blue\n"
+        execvp, _ = self.attach(session=None, ps_out=ps)
+        execvp.assert_called_once_with("herdr", ["herdr"])
+
+    def test_session_attach_proceeds_despite_default_viewer(self):
+        ps = "200 00:10:00 %s /opt/homebrew/bin/herdr\n"
+        execvp, _ = self.attach(session="blue", ps_out=ps)
+        execvp.assert_called_once_with("herdr", ["herdr", "--session",
+                                                 "blue"])
+
+    def test_session_attach_blocked_by_same_session_viewer(self):
+        ps = "200 00:10:00 %s /opt/homebrew/bin/herdr --session blue\n"
+        execvp, _ = self.attach(session="blue", ps_out=ps)
+        execvp.assert_not_called()
+
+    def test_session_env_ignored_outside_ops(self):
+        # HERD_SESSION scopes `ops` only (cmd_ops folds it into
+        # CLI_SESSION): a bare attach never consults the env.
+        execvp, _ = self.attach(session=None, ps_out="",
+                                env_session="green")
+        execvp.assert_called_once_with("herdr", ["herdr"])
 
 
 if __name__ == "__main__":

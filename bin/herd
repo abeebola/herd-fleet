@@ -4,7 +4,7 @@
 One command per orchestrator intent; all herdr mechanics live here.
 Ledger: <project>/.herd/ledger.json  (project = cwd, or HERD_PROJECT).
 """
-import fcntl, json, os, re, secrets, subprocess, sys, tempfile, time
+import fcntl, hashlib, json, os, re, secrets, subprocess, sys, tempfile, time
 try:
     import tomllib
 except ImportError:  # Python < 3.11 (e.g. macOS system 3.9)
@@ -105,8 +105,30 @@ def die(msg, code=1, **details):
     sys.exit(code)
 
 
+# HERD-FLEET: per-project orchestrators + opt-in named herdr sessions.
+# Session routing rides the herdr CLI's own mechanism: cmd_ops resolves an
+# explicit session (`--session`, else HERD_SESSION) into CLI_SESSION and
+# every herdr invocation in that command carries the CLI's `--session`
+# flag, which overrides HERDR_SOCKET_PATH. Other verbs never set
+# CLI_SESSION, so they ride the pane's HERDR_SOCKET_PATH untouched.
+CLI_SESSION = None  # set by cmd_ops only; never from other verbs
+
+
+def herd_session_name():
+    """Explicit herdr session name for this command, or None for the
+    default/pane socket."""
+    return CLI_SESSION or None
+
+
+def herdr_argv(*args):
+    name = herd_session_name()
+    if name:
+        return ["herdr", "--session", name, *args]
+    return ["herdr", *args]
+
+
 def herdr(*args):
-    p = subprocess.run(["herdr", *args], capture_output=True, text=True)
+    p = subprocess.run(herdr_argv(*args), capture_output=True, text=True)
     out = p.stdout.strip() or p.stderr.strip()
     try:
         data = json.loads(out)
@@ -220,9 +242,11 @@ def server_up():
 
 def _boot_server():
     """Start a headless server that outlives this process. Split out so
-    tests can stub the spawn and simulate the boot instead."""
+    tests can stub the spawn and simulate the boot instead. With an
+    explicit session this boots that session's server (verified:
+    `herdr --session <name> server` serves that session's socket)."""
     subprocess.Popen(
-        ["herdr", "server"],
+        herdr_argv("server"),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -267,13 +291,52 @@ def _etime_seconds(s):
     return ((days * 24 + h) * 60 + m) * 60 + sec
 
 
-def tui_attached():
+def _session_client_match(toks, session):
+    """Does this herdr client's argv target `session`? The attach path
+    execs `herdr --session <name>`, so match the flag's space and `=`
+    forms; `herdr session attach <name>` names it too."""
+    for i, t in enumerate(toks):
+        if t == "--session" and i + 1 < len(toks) and toks[i + 1] == session:
+            return True
+        if t.startswith("--session=") and t[len("--session="):] == session:
+            return True
+    return (len(toks) >= 3 and toks[0] == "session"
+            and toks[1] == "attach" and toks[2] == session)
+
+
+def _is_server_argv(toks):
+    """Is this argv exactly the server command (allowing the leading
+    --session pair)? Token membership would blind us to a session
+    literally named `server`."""
+    if toks == ["server"]:
+        return True
+    if len(toks) == 3 and toks[0] == "--session" and toks[2] == "server":
+        return True
+    return (len(toks) == 2 and toks[0].startswith("--session=")
+            and toks[1] == "server")
+
+
+def _client_session_name(toks):
+    """The session a client argv names, or None for the default session."""
+    for i, t in enumerate(toks):
+        if t == "--session" and i + 1 < len(toks):
+            return toks[i + 1]
+        if t.startswith("--session="):
+            return t[len("--session="):]
+    if len(toks) >= 3 and toks[0] == "session" and toks[1] == "attach":
+        return toks[2]
+    return None
+
+
+def tui_attached(session=None):
     """Best-effort: is one of my TUI clients already attached? herdr
     exposes no client list (attached viewers hold no socket open), so
     this reads the process list: a long-lived herdr process of mine
-    that is not the server daemon. Unknown (no ps, unparsable) fails
-    open to False — a redundant viewer is harmless, a wrongly skipped
-    attach is not."""
+    that is not the server daemon. Scoped per session so each named
+    session attaches its own viewer independently: a named session only
+    sees clients that name it, the default session only clients that
+    name none. Unknown (no ps, unparsable) fails open to False — a
+    redundant viewer is harmless, a wrongly skipped attach is not."""
     try:
         p = subprocess.run(
             ["ps", "-eo", "pid=,etime=,uid=,args="],
@@ -289,8 +352,21 @@ def tui_attached():
         if uid != me:
             continue
         first, _, rest = args.partition(" ")
-        if os.path.basename(first) != "herdr" or rest == "server":
+        if os.path.basename(first) != "herdr":
             continue
+        toks = rest.split()
+        if _is_server_argv(toks):
+            continue  # server daemon, never a viewer
+        if session is not None and session != "default":
+            if not _session_client_match(toks, session):
+                continue
+        else:
+            # Default session (unnamed, or the name `default` which
+            # addresses the same server): only a client naming some
+            # other session is foreign.
+            named = _client_session_name(toks)
+            if named is not None and named != "default":
+                continue
         try:
             old = _etime_seconds(etime) > ATTACHED_MIN_AGE
         except ValueError:
@@ -304,10 +380,11 @@ def attach_tui(tab_id):
     """Hand this terminal to the herdr TUI, landing on the ops tab. Only
     when interactive and outside herdr — inside a pane (HERDR_ENV) or in
     scripts, do nothing (and never steal focus). Skips when a TUI is
-    already attached elsewhere rather than opening a second viewer."""
+    already attached elsewhere rather than opening a second viewer (scoped
+    per session: another session's viewer never blocks this one)."""
     if not sys.stdout.isatty() or os.environ.get("HERDR_ENV"):
         return
-    if tui_attached():
+    if tui_attached(herd_session_name()):
         print("herdr TUI is already attached in another terminal; "
               "not opening a second viewer", file=sys.stderr)
         return
@@ -315,7 +392,7 @@ def attach_tui(tab_id):
     if rc != 0:
         print(f"warning: could not focus ops tab: {d}", file=sys.stderr)
     print("attaching to the herdr session…", file=sys.stderr)
-    os.execvp("herdr", ["herdr"])
+    os.execvp("herdr", herdr_argv())
 
 
 def read_pane(target, lines=300):
@@ -887,29 +964,60 @@ def ops_skill_dir():
     return None
 
 
-def dead_ops_tab(alive):
-    """Most recent ops-labeled tab with no live agent, with a pane to
-    restart in — or None. Server restarts orphan tabs (layout persists,
-    agents do not); reclaiming one beats stacking a new tab."""
+def ops_agent_name(explicit=None):
+    # Per-project identity: slug of the directory basename plus a hash of
+    # the canonical absolute path, so same-basename projects never collide.
+    if explicit:
+        return explicit
+    canon = os.path.realpath(PROJECT)
+    slug = (re.sub(r"[^a-z0-9]+", "-", os.path.basename(canon).lower())
+                  .strip("-")[:32].rstrip("-")) or "proj"
+    digest = hashlib.sha1(canon.encode()).hexdigest()[:12]
+    return f"ops-{slug}-{digest}"
+
+
+def _reclaim_pane(tab_id, panes):
+    cands = [p for p in panes if p.get("tab_id") == tab_id]
+    if not cands:
+        return None
+    return next((p for p in cands if p.get("focused")), cands[0])
+
+
+def dead_ops_tab(alive, name):
+    """Newest reclaimable `name`-labeled tab with no live agent — or None.
+    Server restarts orphan tabs (layout persists, agents do not);
+    reclaiming one beats stacking a new tab. Candidates iterate
+    newest-first, skipping pane-less tabs and panes whose cwd is
+    demonstrably another project. Legacy compat: a pre-scoping `ops`
+    tab additionally needs a cwd matching this project (fail closed)."""
     rc, d = herdr("tab", "list")
     if rc != 0:
         return None
     claimed = {a.get("tab_id") for a in alive.values()}
-    cands = [t for t in d.get("result", {}).get("tabs", [])
-             if t.get("label") == "ops" and t.get("tab_id") not in claimed]
-    if not cands:
-        return None
-    tab = max(cands, key=lambda t: t.get("number", 0))
+    tabs = d.get("result", {}).get("tabs", [])
     rc, d = herdr("pane", "list")
     if rc != 0:
         return None
-    panes = [p for p in d.get("result", {}).get("panes", [])
-             if p.get("tab_id") == tab["tab_id"]]
-    if not panes:
-        return None
-    pane = next((p for p in panes if p.get("focused")), panes[0])
-    return {"tab": tab["tab_id"], "pane": pane["pane_id"],
-            "cwd": pane.get("cwd") or PROJECT}
+    panes = d.get("result", {}).get("panes", [])
+    proj = os.path.realpath(PROJECT)
+    labels = [name] if name == "ops" else [name, "ops"]
+    for label in labels:
+        cands = sorted(
+            (t for t in tabs
+             if t.get("label") == label and t.get("tab_id") not in claimed),
+            key=lambda t: t.get("number", 0), reverse=True)
+        for tab in cands:
+            pane = _reclaim_pane(tab["tab_id"], panes)
+            if pane is None:
+                continue
+            pcwd = pane.get("cwd")
+            if pcwd and os.path.realpath(pcwd) != proj:
+                continue  # another project's dead tab: not ours to restart
+            if label == "ops" and name != "ops" and not pcwd:
+                continue  # legacy tab with unknown cwd: fail closed
+            return {"tab": tab["tab_id"], "pane": pane["pane_id"],
+                    "cwd": pcwd or PROJECT}
+    return None
 
 
 def _start_agent(name, kind, pane, kargs):
@@ -934,9 +1042,15 @@ def cmd_ops(argv):
     the skill is force-loaded at startup (muse: first prompt; pi: --skill).
     No ledger entry — ops is watched by the captain, not by herd. Panes
     inherit the server environment (export keys before `herdr`).
+
+    One TUI, many projects: the agent is named per project
+    (ops_agent_name), and `--session <name>` (or HERD_SESSION) targets
+    that named session — booting its server if needed, attaching its TUI
+    independently of the default session's viewer.
     """
     kind, model, extra = "muse", None, None
     effort = None
+    session, name_override = None, None
     # Pre-scan --kind (up to --) so the --model/--reasoning-effort gates
     # judge the final kind, not the default, whatever the arg order.
     for j, arg in enumerate(argv):
@@ -969,21 +1083,59 @@ def cmd_ops(argv):
                 die(f"{a} requires a value")
             effort = argv[i + 1]
             i += 2
+        elif a == "--session":
+            if i + 1 >= len(argv):
+                die("--session requires a value")
+            session = argv[i + 1]
+            i += 2
+        elif a == "--name":
+            if i + 1 >= len(argv):
+                die("--name requires a value")
+            name_override = argv[i + 1]
+            i += 2
         else:
             die(f"unknown arg {a}")
     if extra is None:
         extra = []
+    global CLI_SESSION
+    # HERD_SESSION is folded here so it scopes `ops` only; every other
+    # verb rides the pane's HERDR_SOCKET_PATH untouched.
+    CLI_SESSION = session or os.environ.get("HERD_SESSION") or None
     ensure_server()
     alive = live_agents()
-    if "ops" in alive:
-        if alive["ops"].get("agent") != kind:
-            die(f"live agent 'ops' runs kind {alive['ops'].get('agent')}; "
-                f"close it before starting {kind}")
-        a = alive["ops"]
+    ops_name = ops_agent_name(name_override)
+    proj = os.path.realpath(PROJECT)
+    # Adoption is fail-closed on cwd: the scoped name already binds the
+    # path, so a scoped agent is rejected only on a definite foreign cwd;
+    # a legacy agent literally named `ops` is adopted only on a realpath
+    # cwd match — never on a missing cwd, never from another project.
+    # A live scoped name with a foreign cwd is a hard stop (like
+    # cmd_spawn's identity check): starting under the same name would
+    # collide with the still-live agent after churning a fresh tab.
+    target = alive.get(ops_name)
+    if target is not None:
+        acwd = target.get("cwd")
+        if acwd and os.path.realpath(acwd) != proj:
+            target = None
+    if target is None:
+        cand = alive.get("ops")
+        if cand is not None:
+            acwd = cand.get("cwd")
+            if acwd and os.path.realpath(acwd) == proj:
+                target = cand
+    if target is None and ops_name in alive:
+        die(f"live agent '{ops_name}' does not match this project "
+            f"(cwd {alive[ops_name].get('cwd')}); pick another --name "
+            "or close it")
+    if target is not None:
+        if target.get("agent") != kind:
+            die(f"live agent '{target.get('name')}' runs kind "
+                f"{target.get('agent')}; close it before starting {kind}")
         print(json.dumps({"ok": True, "ops": True, "adopted": True,
-                          "pane": a["pane_id"], "tab": a["tab_id"],
+                          "name": target.get("name"),
+                          "pane": target["pane_id"], "tab": target["tab_id"],
                           "kind": kind}))
-        attach_tui(a["tab_id"])
+        attach_tui(target["tab_id"])
         return
     kargs = list(KIND_ARGS.get(kind, []))
     if kind == "muse":
@@ -1006,32 +1158,33 @@ def cmd_ops(argv):
         if model is not None:
             kargs += ["--model", model]
     kargs += list(extra)
-    dead = dead_ops_tab(alive)
+    dead = dead_ops_tab(alive, ops_name)
     if dead is not None:
         try:
             pretrust(kind, dead["cwd"])
         except Exception as exc:
             print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
-        rc, d = _start_agent("ops", kind, dead["pane"], kargs)
+        rc, d = _start_agent(ops_name, kind, dead["pane"], kargs)
         if rc != 0:
             die(f"agent start failed: {d}")
         print(json.dumps({"ok": True, "ops": True, "reclaimed": True,
+                          "name": ops_name,
                           "pane": dead["pane"], "tab": dead["tab"],
                           "cwd": dead["cwd"], "kind": kind}))
         attach_tui(dead["tab"])
         return
-    target = _create_spawn_target("ops", PROJECT, False, None)
+    target = _create_spawn_target(ops_name, PROJECT, False, None)
     try:
         pretrust(kind, target["cwd"])
     except Exception as exc:
         print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
-    rc, d = _start_agent("ops", kind, target["pane"], kargs)
+    rc, d = _start_agent(ops_name, kind, target["pane"], kargs)
     if rc != 0:
         _cleanup_spawn_target(target)
         die(f"agent start failed: {d}")
     print(json.dumps({"ok": True, "ops": True, "pane": target["pane"],
-                      "tab": target["tab"], "cwd": target["cwd"],
-                      "kind": kind}))
+                      "name": ops_name, "tab": target["tab"],
+                      "cwd": target["cwd"], "kind": kind}))
     attach_tui(target["tab"])
 
 

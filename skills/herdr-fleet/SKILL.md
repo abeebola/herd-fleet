@@ -23,6 +23,9 @@ Preflight once per session:
   the brief carries no absolute path, locate the project, then
   `export HERD_PROJECT=<abs>` and run every `herd` command from there.
   Never spawn from `$HOME` — herd refuses to create a ledger there.
+  The orchestrator name derives from the effective project
+  (HERD_PROJECT if set, else the cwd): wrong project, wrong project's
+  ops — including a subdirectory when HERD_PROJECT is unset.
 - `herd status` — an existing ledger means you are **resuming**: adopt it
   (see Resume), don't spawn duplicates.
 
@@ -142,9 +145,16 @@ mode keeps lane output in scrollback so the report token surfaces
 (verified). Workers are visible interactive
 panes the captain can watch and interrupt. Extra native args go after `--`.
 
-Start here: `herd ops` opens the orchestrator tab with the doctrine
-preloaded (muse: first prompt; pi: `--skill`) and adopts a live ops
-agent instead of duplicating it. Lanes never get the skill — briefs
+Start here: `herd ops` opens this project's orchestrator tab
+(`ops-<dir-slug>-<hash>` from the project directory, `--name` to
+override) with the doctrine preloaded (muse: first prompt; pi:
+`--skill`) and adopts that live agent instead of duplicating it —
+under the default scoped naming, another project's orchestrator is
+never adopted (`--name` deliberately overrides the scoped identity).
+`herd ops --session NAME` (or `HERD_SESSION=NAME`) from a terminal
+outside herdr attaches that named session's own viewer; from inside a
+pane it only starts/adopts the agent there, and the captain attaches
+with `herdr --session NAME`. Lanes never get the skill — briefs
 only, no exceptions.
 
 Confirm the lane's session banner after any restart — herdr can restore a
@@ -158,7 +168,7 @@ lane is adopted (also the resume path). Each lane gets its own tab;
 ## Lane lifecycle (the whole loop)
 
 ```text
-herd ops [--kind <muse|pi>] [--model provider/id]   # start/adopt the orchestrator pane (skill preloaded)
+herd ops [--kind <muse|pi>] [--model provider/id] [--session NAME] [--name CUSTOM]   # start/adopt this project's orchestrator pane (skill preloaded)
 herd spawn <lane> --kind <muse|claude|codex|pi> [--model provider/id] [--worktree] [--cwd DIR] [--profile NAME] [--no-nudge] [-- extra-args]
 herd send  <lane> --file prompt.md [--state implementing]   # or inline text / stdin
 herd watch <lane> [--text] --timeout 1200                 # implementing lane
@@ -366,7 +376,9 @@ and keeps going — resumption is not a checkpoint either.
 user-review / done / backlogged-findings), liveness, task. Keep current
 with `herd set <lane> state=<s> task=<one-liner>`.
 
-A fresh session resumes from the ledger: re-adopt live lanes with
+A fresh session resumes from the ledger: re-run `herd ops` from the
+project directory to re-adopt that project's own orchestrator tab,
+re-adopt live lanes with
 `herd spawn <lane> --kind <kind>` (idempotent), confirm each lane's
 session banner shows the expected backend/model, re-attach a background
 `herd watch <lane> --resume` for every lane in implementing/review/fixing

@@ -6,6 +6,8 @@ import contextlib
 import io
 import json
 import os
+import re
+import types
 from unittest import mock
 
 from test_worktree_profile_and_land import HerdBase
@@ -55,7 +57,9 @@ class OpsTests(HerdBase):
         self.assertEqual(code, 0, err)
         call = self.start_call()
         self.assertIn("muse", call)
-        self.assertEqual(call[2], "ops")
+        # Per-project identity: the agent is named for this project, not
+        # the global "ops" (two same-basename projects must not collide).
+        self.assertEqual(call[2], self.herd.ops_agent_name())
         # Orchestrator default: wonder on the contributor tier (contributor
         # mode is passed explicitly, not left to the saved setting), high.
         self.assertEqual(call.count("--model"), 1)
@@ -67,7 +71,8 @@ class OpsTests(HerdBase):
         prompt = call[-1]
         self.assertIn("herdr-fleet skill", prompt)
         self.assertIn("preflight", prompt)
-        self.assertIn("ops", self.tab_call())  # tab labeled ops
+        # The tab carries the scoped name so projects stay recognizable.
+        self.assertIn(self.herd.ops_agent_name(), self.tab_call())
 
     def test_ops_muse_model_and_effort_overrides_replace_defaults(self):
         code, out, err = self.ops(
@@ -98,8 +103,10 @@ class OpsTests(HerdBase):
         self.assertIn("deepseek/deepseek-flash", call)
 
     def test_ops_adopts_live_ops(self):
+        # Legacy compat: adopted because the pane cwd matches this project.
         self.agents["ops"] = {"name": "ops", "agent": "muse",
-                              "pane_id": "w1:p9", "tab_id": "w1:t9"}
+                              "pane_id": "w1:p9", "tab_id": "w1:t9",
+                              "cwd": str(self.repo)}
         code, out, err = self.ops([])
         self.assertEqual(code, 0, err)
         result = json.loads(out)
@@ -109,7 +116,8 @@ class OpsTests(HerdBase):
 
     def test_ops_refuses_other_kind(self):
         self.agents["ops"] = {"name": "ops", "agent": "pi",
-                              "pane_id": "w1:p9", "tab_id": "w1:t9"}
+                              "pane_id": "w1:p9", "tab_id": "w1:t9",
+                              "cwd": str(self.repo)}
         code, out, err = self.ops([])
         self.assertEqual(code, 1)
         self.assertIn("runs kind pi", err)
@@ -134,6 +142,348 @@ class OpsTests(HerdBase):
         self.ops([])
         self.assertFalse(os.path.exists(
             os.path.join(str(self.repo), ".herd", "ledger.json")))
+
+
+class OpsScopingTests(HerdBase):
+    """One TUI, many projects: the orchestrator agent is named per
+    project, so `herd ops` from another directory never adopts this
+    project's live orchestrator (and vice versa)."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        self.agents = {}
+        self.tabs = []
+        self.panes = []
+
+        def fake_herdr(*args):
+            self.calls.append(args)
+            if args[:2] == ("tab", "create"):
+                n = sum(c[:2] == ("tab", "create") for c in self.calls)
+                return 0, {"result": {"root_pane": {"pane_id": f"p{n}"},
+                                      "tab": {"tab_id": f"t{n}"}}}
+            if args[:2] == ("tab", "list"):
+                return 0, {"result": {"tabs": self.tabs}}
+            if args[:2] == ("pane", "list"):
+                return 0, {"result": {"panes": self.panes}}
+            if args[:2] == ("agent", "start"):
+                return 0, {}
+            return 0, {}
+
+        for name, replacement in [
+            ("herdr", fake_herdr),
+            ("live_agents", lambda: self.agents),
+            ("pretrust", lambda *_: None),
+        ]:
+            patcher = mock.patch.object(self.herd, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def scoped(self):
+        return self.herd.ops_agent_name()
+
+    def ops(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                self.herd.cmd_ops(argv)
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_scoped_agent_adopted_for_own_project(self):
+        self.agents[self.scoped()] = {
+            "name": self.scoped(), "agent": "muse",
+            "pane_id": "w1:p9", "tab_id": "w1:t9",
+            "cwd": str(self.repo)}
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result["adopted"])
+        self.assertEqual(result["name"], self.scoped())
+        self.assertEqual(result["pane"], "w1:p9")
+        self.assertFalse(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_other_projects_ops_not_adopted(self):
+        # Another project's legacy `ops` (cwd elsewhere) and a foreign
+        # scoped name are both ignored: this project starts its own.
+        self.agents["ops"] = {"name": "ops", "agent": "muse",
+                              "pane_id": "w1:p1", "tab_id": "w1:t1",
+                              "cwd": "/elsewhere"}
+        self.agents["ops-other-abcdef"] = {
+            "name": "ops-other-abcdef", "agent": "muse",
+            "pane_id": "w1:p2", "tab_id": "w1:t2", "cwd": "/elsewhere"}
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertNotIn("adopted", result)
+        self.assertEqual(result["name"], self.scoped())
+        self.assertTrue(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_legacy_ops_adopted_by_matching_cwd(self):
+        self.agents["ops"] = {"name": "ops", "agent": "muse",
+                              "pane_id": "w1:p9", "tab_id": "w1:t9",
+                              "cwd": str(self.repo)}
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result["adopted"])
+        self.assertEqual(result["name"], "ops")
+        self.assertFalse(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_scoped_names_do_not_collide_on_basename(self):
+        other = os.path.join(os.path.dirname(str(self.repo)), "shadow",
+                             os.path.basename(str(self.repo)))
+        with mock.patch.object(self.herd, "PROJECT", other):
+            foreign = self.herd.ops_agent_name()
+        mine = self.scoped()
+        self.assertNotEqual(mine, foreign)
+        base = os.path.basename(str(self.repo)).lower()
+        self.assertTrue(mine.startswith(f"ops-{base}-"))
+        self.assertTrue(foreign.startswith(f"ops-{base}-"))
+
+    def test_scoped_kind_mismatch_dies(self):
+        self.agents[self.scoped()] = {
+            "name": self.scoped(), "agent": "pi",
+            "pane_id": "w1:p9", "tab_id": "w1:t9",
+            "cwd": str(self.repo)}
+        code, out, err = self.ops([])
+        self.assertEqual(code, 1)
+        self.assertIn("runs kind pi", err)
+
+    def test_name_override_adopt_and_start(self):
+        self.agents["custom"] = {"name": "custom", "agent": "muse",
+                                 "pane_id": "w1:p9", "tab_id": "w1:t9",
+                                 "cwd": str(self.repo)}
+        code, out, err = self.ops(["--name", "custom"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["adopted"])
+        self.agents.clear()
+        self.calls.clear()
+        code, out, err = self.ops(["--name", "custom"])
+        self.assertEqual(code, 0, err)
+        start = next(c for c in reversed(self.calls)
+                     if c[:2] == ("agent", "start"))
+        self.assertEqual(start[2], "custom")
+
+    def test_dead_ops_tab_of_other_project_not_reclaimed(self):
+        self.tabs = [{"tab_id": "w1:t4", "label": "ops", "number": 4}]
+        self.panes = [{"pane_id": "w1:p4", "tab_id": "w1:t4",
+                       "cwd": "/elsewhere"}]
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("reclaimed", out)
+        self.assertTrue(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_dead_scoped_tab_reclaimed(self):
+        self.tabs = [{"tab_id": "w1:t4", "label": self.scoped(), "number": 4}]
+        self.panes = [{"pane_id": "w1:p4", "tab_id": "w1:t4",
+                       "cwd": str(self.repo)}]
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result["reclaimed"])
+        self.assertEqual(result["name"], self.scoped())
+        self.assertEqual((result["tab"], result["pane"]), ("w1:t4", "w1:p4"))
+        self.assertFalse(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_session_flag_requires_value(self):
+        code, out, err = self.ops(["--session"])
+        self.assertEqual(code, 1)
+        self.assertIn("--session requires a value", err)
+
+    def test_scoped_name_shape(self):
+        # Concrete shape, not a self-reference: ops-<slug>-<48-bit hex>.
+        self.assertRegex(self.scoped(), r"^ops-[a-z0-9-]{1,32}-[0-9a-f]{12}$")
+        self.assertNotRegex(self.scoped(), r"--[0-9a-f]{12}$")
+
+    def test_slug_truncation_strips_trailing_dash(self):
+        # A cut right after a separator must not leave a double dash.
+        other = os.path.join(os.path.dirname(str(self.repo)),
+                             "x" * 31 + "-tail")
+        with mock.patch.object(self.herd, "PROJECT", other):
+            name = self.herd.ops_agent_name()
+        self.assertRegex(name, r"^ops-x{31}-[0-9a-f]{12}$")
+
+    def test_slug_truncated_to_bounded_length(self):
+        long_base = "a" * 200
+        other = os.path.join(os.path.dirname(str(self.repo)), long_base)
+        with mock.patch.object(self.herd, "PROJECT", other):
+            name = self.herd.ops_agent_name()
+        slug = name[len("ops-"):-len("-") - 12]
+        self.assertLessEqual(len(slug), 32)
+        self.assertRegex(name, r"^ops-[a-z0-9-]{1,32}-[0-9a-f]{12}$")
+
+    def test_legacy_ops_missing_cwd_not_adopted(self):
+        # Fail closed: no cwd means unknown provenance — start this
+        # project's own orchestrator instead of adopting.
+        self.agents["ops"] = {"name": "ops", "agent": "muse",
+                              "pane_id": "w1:p1", "tab_id": "w1:t1"}
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("adopted", json.loads(out))
+        self.assertTrue(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_scoped_agent_foreign_cwd_dies_up_front(self):
+        # The scoped name is live but foreign: no adopt, and no
+        # doomed duplicate-name start either (no tab churned).
+        self.agents[self.scoped()] = {
+            "name": self.scoped(), "agent": "muse",
+            "pane_id": "w1:p9", "tab_id": "w1:t9",
+            "cwd": "/elsewhere"}
+        code, out, err = self.ops([])
+        self.assertEqual(code, 1)
+        self.assertIn("does not match this project", err)
+        self.assertFalse(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_dead_legacy_matching_cwd_reclaimed(self):
+        self.tabs = [{"tab_id": "w1:t4", "label": "ops", "number": 4}]
+        self.panes = [{"pane_id": "w1:p4", "tab_id": "w1:t4",
+                       "cwd": str(self.repo)}]
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result["reclaimed"])
+        self.assertEqual((result["tab"], result["pane"]), ("w1:t4", "w1:p4"))
+        self.assertFalse(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_dead_legacy_missing_cwd_not_reclaimed(self):
+        self.tabs = [{"tab_id": "w1:t4", "label": "ops", "number": 4}]
+        self.panes = [{"pane_id": "w1:p4", "tab_id": "w1:t4"}]
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("reclaimed", out)
+        self.assertTrue(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_dead_scoped_skips_paneless_newest(self):
+        self.tabs = [{"tab_id": "w1:t4", "label": self.scoped(), "number": 4},
+                     {"tab_id": "w1:t2", "label": self.scoped(), "number": 2}]
+        self.panes = [{"pane_id": "w1:p2", "tab_id": "w1:t2",
+                       "cwd": str(self.repo)}]
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result["reclaimed"])
+        self.assertEqual((result["tab"], result["pane"]), ("w1:t2", "w1:p2"))
+
+
+class OpsSessionRoutingTests(HerdBase):
+    """`--session`/`HERD_SESSION` scope `ops` to a named session at the
+    CLI's own `--session` flag (verified against the real binary); other
+    verbs never consult the env and keep riding HERDR_SOCKET_PATH."""
+
+    def setUp(self):
+        super().setUp()
+        self.argv_seen = []
+        self.attached = []
+        # Routing tests control HERD_SESSION explicitly; never inherit it.
+        sentinel = object()
+        saved = os.environ.pop("HERD_SESSION", sentinel)
+        if saved is not sentinel:
+            self.addCleanup(os.environ.__setitem__, "HERD_SESSION", saved)
+        for name, replacement in [
+            ("pretrust", lambda *_: None),
+            ("attach_tui", lambda tab: self.attached.append(tab)),
+        ]:
+            patcher = mock.patch.object(self.herd, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        run_patch = mock.patch.object(self.herd, "subprocess")
+        self.sub = run_patch.start()
+        self.addCleanup(run_patch.stop)
+
+        def fake_run(argv, **kwargs):
+            self.argv_seen.append(list(argv))
+            sub = list(argv[1:])
+            if sub[:1] == ["--session"]:
+                sub = sub[2:]  # strip the routed session prefix
+            if sub[:2] == ["agent", "list"]:
+                payload = {"result": {"agents": []}}
+            elif sub[:2] == ["tab", "list"]:
+                payload = {"result": {"tabs": []}}
+            elif sub[:2] == ["pane", "list"]:
+                payload = {"result": {"panes": []}}
+            elif sub[:2] == ["tab", "create"]:
+                payload = {"result": {"root_pane": {"pane_id": "p9"},
+                                      "tab": {"tab_id": "t9"}}}
+            else:
+                payload = {}
+            return types.SimpleNamespace(returncode=0,
+                                         stdout=json.dumps(payload),
+                                         stderr="")
+        self.sub.run.side_effect = fake_run
+
+    def ops(self, argv, env=None):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        env = env or {}
+        with mock.patch.dict(os.environ, env, clear=False):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                try:
+                    self.herd.cmd_ops(argv)
+                except SystemExit as exc:
+                    code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def daemon_argvs(self):
+        # Every real herdr invocation (ps probes use the same runner but
+        # none run here: attach is stubbed).
+        return [a for a in self.argv_seen if a[:1] == ["herdr"]]
+
+    def test_session_flag_prefixes_every_herdr_call(self):
+        code, out, err = self.ops(["--session", "blue"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(self.daemon_argvs())
+        for argv in self.daemon_argvs():
+            self.assertEqual(argv[:3], ["herdr", "--session", "blue"])
+        self.assertEqual(self.attached, ["t9"])
+        self.assertEqual(json.loads(out)["name"],
+                         self.herd.ops_agent_name())
+
+    def test_session_env_prefixes_when_no_flag(self):
+        code, out, err = self.ops([], env={"HERD_SESSION": "green"})
+        self.assertEqual(code, 0, err)
+        self.assertTrue(self.daemon_argvs())
+        for argv in self.daemon_argvs():
+            self.assertEqual(argv[:3], ["herdr", "--session", "green"])
+
+    def test_flag_wins_over_session_env(self):
+        code, out, err = self.ops(["--session", "red"],
+                                  env={"HERD_SESSION": "green"})
+        self.assertEqual(code, 0, err)
+        for argv in self.daemon_argvs():
+            self.assertEqual(argv[:3], ["herdr", "--session", "red"])
+
+    def test_no_session_leaves_invocation_unchanged(self):
+        self.herd.herdr("agent", "list")
+        self.assertEqual(self.argv_seen[-1], ["herdr", "agent", "list"])
+
+    def test_session_env_ignored_outside_ops(self):
+        # HERD_SESSION scopes `ops` only: any other verb's invocation —
+        # even with the var exported inside another session's pane —
+        # rides HERDR_SOCKET_PATH untouched.
+        with mock.patch.dict(os.environ, {"HERD_SESSION": "blue"}):
+            self.herd.herdr("agent", "list")
+        self.assertEqual(self.argv_seen[-1], ["herdr", "agent", "list"])
+
+    def test_named_session_boots_its_server(self):
+        # Run the real _boot_server (fresh module: the base fixture
+        # guards it with a raising stub) with Popen stubbed, so a
+        # regression to a plain `herdr server` Popen fails here.
+        from test_pretrust import load_herd
+        real = load_herd()
+        real.CLI_SESSION = "blue"
+        with mock.patch.object(real, "subprocess") as sub:
+            real._boot_server()
+        sub.Popen.assert_called_once()
+        self.assertEqual(sub.Popen.call_args[0][0],
+                         ["herdr", "--session", "blue", "server"])
+        real.CLI_SESSION = None
+        with mock.patch.object(real, "subprocess") as sub:
+            real._boot_server()
+        self.assertEqual(sub.Popen.call_args[0][0], ["herdr", "server"])
 
 
 if __name__ == "__main__":
