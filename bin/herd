@@ -405,6 +405,28 @@ def read_pane(target, lines=300):
     return text
 
 
+def verify_model_banner(target, model_req, deadline_s=35):
+    """Advisory model check: poll the pane until its banner shows every
+    token of the expected model id, or the deadline expires. Returns
+    True/False (None when there is no model to check), never dies: False
+    means the orchestrator must confirm the banner by hand before sending.
+    Banners can take 20-30s to render."""
+    if not model_req:
+        return None
+    # pi accepts "--model <id>:<thinking>"; the breadcrumb shows only the
+    # model (thinking renders abbreviated, e.g. medium -> "med"), so strip
+    # the suffix before deriving expected tokens
+    want = [t for t in re.split(r"[^a-z0-9]+",
+            model_req.rsplit("/", 1)[-1].split(":", 1)[0].lower()) if t]
+    deadline = time.time() + deadline_s
+    while time.time() < deadline:
+        toks = set(re.split(r"[^a-z0-9]+", (read_pane(target) or "").lower()))
+        if want and all(t in toks for t in want):
+            return True
+        time.sleep(3)
+    return False
+
+
 def pi_session_dirs(cwd):
     """pi's session dir for a cwd (session-manager.js getDefaultSessionDirPath):
     `--<cwd sans leading slash, / \\ : -> ->--` under <agentDir>/sessions.
@@ -907,29 +929,16 @@ def cmd_spawn(argv):
                   "and retrying once", file=sys.stderr)
             continue
         die(f"agent start failed: {d}")
-    # Every pi spawn verifies the model baked into KIND_ARGS (or its override)
-    # against pi-powerline's plain-text breadcrumb (display name, e.g.
+    # Every pi and muse spawn verifies the model (baked or overridden)
+    # against the pane banner (pi-powerline's plain-text breadcrumb, e.g.
     # "Claude Fable 5" for claude-bridge/claude-fable-5). Advisory, never
     # fatal: verified false means the orchestrator must check before sending.
-    model_req = model_ok = None
-    if kind == "pi":
+    model_req = None
+    if kind in ("pi", "muse"):
         for j, a in enumerate(kargs):
             if a == "--model" and j + 1 < len(kargs):
                 model_req = kargs[j + 1]  # last one wins, matching pi itself
-    if model_req:
-        # pi accepts "--model <id>:<thinking>"; the breadcrumb shows only the
-        # model (thinking renders abbreviated, e.g. medium -> "med"), so strip
-        # the suffix before deriving expected tokens
-        want = [t for t in re.split(r"[^a-z0-9]+",
-                model_req.rsplit("/", 1)[-1].split(":", 1)[0].lower()) if t]
-        deadline = time.time() + 35  # banners can take 20-30s to render
-        model_ok = False
-        while time.time() < deadline:
-            toks = set(re.split(r"[^a-z0-9]+", (read_pane(lane) or "").lower()))
-            if want and all(t in toks for t in want):
-                model_ok = True
-                break
-            time.sleep(3)
+    model_ok = verify_model_banner(lane, model_req)
     rec = {**target, "kind": kind, "state": "queued", "ours": True}
     if profile:
         rec["profile"] = profile
@@ -1169,6 +1178,7 @@ def cmd_ops(argv):
         attach_tui(target["tab_id"])
         return
     kargs = list(KIND_ARGS.get(kind, []))
+    model_req = None
     if kind == "muse":
         # Orchestrator default: Spark contributor at high effort (KIND_ARGS
         # bakes the effort). An explicit --model replaces the default; the
@@ -1181,6 +1191,7 @@ def cmd_ops(argv):
         if ops_model == MUSE_WONDER_MODEL:
             kargs = _with_flag(kargs, "--contributor-mode", "on")
         kargs.append(OPS_PROMPT)
+        model_req = ops_model
     elif kind == "pi":
         skill = ops_skill_dir()
         if skill is None:
@@ -1188,6 +1199,7 @@ def cmd_ops(argv):
         kargs += ["--skill", skill]
         if model is not None:
             kargs += ["--model", model]
+        model_req = model
     kargs += list(extra)
     dead = dead_ops_tab(alive, ops_name)
     if dead is not None:
@@ -1198,10 +1210,13 @@ def cmd_ops(argv):
         rc, d = _start_agent(ops_name, kind, dead["pane"], kargs)
         if rc != 0:
             die(f"agent start failed: {d}")
-        print(json.dumps({"ok": True, "ops": True, "reclaimed": True,
-                          "name": ops_name,
-                          "pane": dead["pane"], "tab": dead["tab"],
-                          "cwd": dead["cwd"], "kind": kind}))
+        out = {"ok": True, "ops": True, "reclaimed": True,
+               "name": ops_name,
+               "pane": dead["pane"], "tab": dead["tab"],
+               "cwd": dead["cwd"], "kind": kind}
+        if model_req:
+            out["model_verified"] = verify_model_banner(ops_name, model_req)
+        print(json.dumps(out))
         name_hint()
         attach_tui(dead["tab"])
         return
@@ -1214,9 +1229,12 @@ def cmd_ops(argv):
     if rc != 0:
         _cleanup_spawn_target(target)
         die(f"agent start failed: {d}")
-    print(json.dumps({"ok": True, "ops": True, "pane": target["pane"],
-                      "name": ops_name, "tab": target["tab"],
-                      "cwd": target["cwd"], "kind": kind}))
+    out = {"ok": True, "ops": True, "pane": target["pane"],
+             "name": ops_name, "tab": target["tab"],
+             "cwd": target["cwd"], "kind": kind}
+    if model_req:
+        out["model_verified"] = verify_model_banner(ops_name, model_req)
+    print(json.dumps(out))
     name_hint()
     attach_tui(target["tab"])
 

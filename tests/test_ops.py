@@ -13,6 +13,12 @@ from unittest import mock
 from test_worktree_profile_and_land import HerdBase
 
 
+# Pane text covering every default/override model the suite starts, so the
+# advisory banner check resolves on the first poll instead of timing out.
+_VERIFY_BANNER = ("muse-spark-1.3-contributor muse-spark-1.2 "
+                  "muse-wonder-1.0 deepseek-flash")
+
+
 class OpsTests(HerdBase):
     def setUp(self):
         super().setUp()
@@ -31,6 +37,7 @@ class OpsTests(HerdBase):
             ("herdr", fake_herdr),
             ("live_agents", lambda: self.agents),
             ("pretrust", lambda *_: None),
+            ("read_pane", lambda *_a, **_k: _VERIFY_BANNER),
         ]:
             patcher = mock.patch.object(self.herd, name, replacement)
             patcher.start()
@@ -73,6 +80,11 @@ class OpsTests(HerdBase):
         self.assertIn("preflight", prompt)
         # The tab carries the scoped name so projects stay recognizable.
         self.assertIn(self.herd.ops_agent_name(), self.tab_call())
+
+    def test_ops_reports_model_verified(self):
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["model_verified"])
 
     def test_name_without_session_hints_at_session_scope(self):
         code, out, err = self.ops(["--name", "custom"])
@@ -190,6 +202,7 @@ class OpsScopingTests(HerdBase):
             ("herdr", fake_herdr),
             ("live_agents", lambda: self.agents),
             ("pretrust", lambda *_: None),
+            ("read_pane", lambda *_a, **_k: _VERIFY_BANNER),
         ]:
             patcher = mock.patch.object(self.herd, name, replacement)
             patcher.start()
@@ -418,6 +431,7 @@ class OpsSessionRoutingTests(HerdBase):
             self.addCleanup(os.environ.__setitem__, "HERD_SESSION", saved)
         for name, replacement in [
             ("pretrust", lambda *_: None),
+            ("read_pane", lambda *_a, **_k: _VERIFY_BANNER),
             ("attach_tui", lambda tab: self.attached.append(tab)),
         ]:
             patcher = mock.patch.object(self.herd, name, replacement)
