@@ -602,6 +602,7 @@ class OpsRestartRecoveryTests(HerdBase):
             ("live_agents", lambda: {
                 a.get("name"): a for a in self.agents.values()}),
             ("pretrust", lambda *_: None),
+            ("read_pane", lambda *_a, **_k: _VERIFY_BANNER),
         ]:
             patcher = mock.patch.object(self.herd, name, replacement)
             patcher.start()
