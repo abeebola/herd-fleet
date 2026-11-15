@@ -86,6 +86,19 @@ class OpsTests(HerdBase):
         self.assertEqual(code, 0, err)
         self.assertTrue(json.loads(out)["model_verified"])
 
+    def test_ops_reports_startup_ms(self):
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        ms = json.loads(out)["startup_ms"]
+        self.assertIsInstance(ms, int)
+        self.assertGreaterEqual(ms, 0)
+
+    def test_ops_timeout_flag_rides_agent_start(self):
+        code, out, err = self.ops(["--timeout", "60000"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--timeout") + 1], "60000")
+
     def test_name_without_session_hints_at_session_scope(self):
         code, out, err = self.ops(["--name", "custom"])
         self.assertEqual(code, 0, err)
