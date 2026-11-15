@@ -17,6 +17,8 @@ Every muse lane and the orchestrator default to the same model:
 | Orchestrator (`herd ops`) | `muse-spark-1.3-contributor` | Effort `high`. No `--contributor-mode` flag needed. |
 | All lanes (`impl-*`, `frontend*`, `fix-*`, `review-*`, `scout-*`, …) | `muse-spark-1.3-contributor` | One default for every lane. |
 
+Project override: `herd set muse_model <id>` stores a ledger `muse_model` default (next to `ship_mode`) used by `herd ops`/`herd spawn`; `--model` still wins.
+
 An explicit `--model muse-wonder-1.0` still pins `--contributor-mode on`,
 because plain Wonder otherwise follows the saved `contributor_mode_enabled`
 setting.

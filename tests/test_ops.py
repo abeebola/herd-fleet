@@ -114,6 +114,28 @@ class OpsTests(HerdBase):
         # An explicit model override replaces the whole default route.
         self.assertNotIn("--contributor-mode", call)
 
+    def test_ops_uses_ledger_default_model(self):
+        # Project decision: ledger muse_model replaces the built-in
+        # default, with no contributor pin of its own.
+        self.write_ledger({"ship_mode": "scratch", "lanes": {},
+                           "muse_model": "muse-spark-1.2"})
+        code, out, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], "muse-spark-1.2")
+        self.assertNotIn("--contributor-mode", call)
+
+    def test_ops_explicit_model_wins_over_ledger(self):
+        self.write_ledger({"ship_mode": "scratch", "lanes": {},
+                           "muse_model": "muse-spark-1.2"})
+        code, out, err = self.ops(["--model", "muse-wonder-1.0"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
+        self.assertEqual(call[call.index("--contributor-mode") + 1], "on")
+
     def test_ops_model_after_kind_pi_still_routes(self):
         code, out, err = self.ops(
             ["--model", "deepseek/deepseek-flash", "--kind", "pi"])

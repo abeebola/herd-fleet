@@ -102,7 +102,7 @@ and tear down — the orchestrator sees only the parent's report. Sub-lane
 ## Backend notes
 
 **muse.** Models: `herd ops` and every lane default to
-`muse-spark-1.3-contributor`. Override per launch with `--model <id>`
+`muse-spark-1.3-contributor`; ledger `muse_model` (`herd set muse_model <id>`) overrides the built-in default and `--model` still wins. Override per launch with `--model <id>`
 (and `--reasoning-effort <tier>` for muse spawn/ops); the override
 replaces the default outright. An explicit `--model muse-wonder-1.0`
 pins `--contributor-mode on` (the contributor tier, pinned at launch —
