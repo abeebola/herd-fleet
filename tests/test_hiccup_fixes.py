@@ -39,7 +39,9 @@ class SpawnHiccups(HerdBase):
             ("herdr", fake_herdr),
             ("live_agents", lambda: {}),
             ("pretrust", lambda *_: None),
-            ("read_pane", lambda *_args, **_kwargs: "MoonshotAI Kimi K3"),
+            ("read_pane", lambda *_args, **_kwargs:
+             "muse-spark-1.3-contributor muse-spark-1.2 "
+             "muse-wonder-1.0 deepseek-flash"),
         ]:
             patcher = mock.patch.object(self.herd, name, replacement)
             patcher.start()
@@ -78,6 +80,24 @@ class SpawnHiccups(HerdBase):
         self.assertEqual(call.count("--model"), 1)
         self.assertIn("claude-fable-5", call)
         self.assertNotIn("not/the-baked-model", call)
+
+    def test_muse_spawn_verifies_banner_model(self):
+        with mock.patch.object(self.herd, "read_pane",
+                               lambda *_a, **_k: "muse-spark-1.3-contributor"):
+            code, out, err = self.spawn(["impl-a", "--kind", "muse"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["model_verified"])
+
+    def test_banner_check_false_when_model_absent(self):
+        with mock.patch.object(self.herd, "read_pane",
+                               return_value="muse-wonder-1.0 ready"):
+            self.assertFalse(self.herd.verify_model_banner(
+                "lane", "muse-spark-1.3-contributor", deadline_s=1))
+
+    def test_banner_check_none_without_model(self):
+        with mock.patch.object(self.herd, "read_pane",
+                               side_effect=AssertionError("no pane read")):
+            self.assertIsNone(self.herd.verify_model_banner("lane", None))
 
     def test_pi_spawn_level_model_becomes_route(self):
         # HERD-FLEET: pi bakes no --model, so spawn-level --model routes

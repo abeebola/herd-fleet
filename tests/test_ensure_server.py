@@ -43,6 +43,9 @@ class EnsureServerTests(HerdBase):
             ("_boot_server", fake_boot),
             ("live_agents", lambda: self.agents),
             ("pretrust", lambda *_: None),
+            ("read_pane", lambda *_a, **_k:
+             "muse-spark-1.3-contributor muse-spark-1.2 "
+             "muse-wonder-1.0 deepseek-flash"),
         ]:
             patcher = mock.patch.object(self.herd, name, replacement)
             patcher.start()
