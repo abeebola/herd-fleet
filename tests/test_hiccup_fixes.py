@@ -309,6 +309,155 @@ class SpawnHiccups(HerdBase):
         self.assertEqual(self.read_ledger()["lanes"]["lane"]["cwd"], str(wt))
 
 
+class SpawnReclaim(HerdBase):
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        self.tabs = []
+        self.panes = []
+
+        def fake_herdr(*args):
+            self.calls.append(args)
+            if args[:2] == ("tab", "create"):
+                n = sum(c[:2] == ("tab", "create") for c in self.calls)
+                return 0, {"result": {"root_pane": {"pane_id": f"p{n}"},
+                                      "tab": {"tab_id": f"t{n}"}}}
+            if args[:2] == ("tab", "list"):
+                return 0, {"result": {"tabs": list(self.tabs)}}
+            if args[:2] == ("pane", "list"):
+                return 0, {"result": {"panes": list(self.panes)}}
+            if args[:2] == ("agent", "start"):
+                return 0, {}
+            return 0, {}
+
+        for name, replacement in [
+            ("herdr", fake_herdr),
+            ("live_agents", lambda: {}),
+            ("pretrust", lambda *_: None),
+            ("read_pane", lambda *_args, **_kwargs:
+             "muse-spark-1.3-contributor muse-spark-1.2 "
+             "muse-wonder-1.0 deepseek-flash"),
+        ]:
+            patcher = mock.patch.object(self.herd, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def spawn(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                self.herd.cmd_spawn(argv)
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def start_call(self):
+        return next(c for c in reversed(self.calls) if c[:2] == ("agent", "start"))
+
+    def write_lane(self, **fields):
+        rec = {"kind": "pi", "pane": "p9", "tab": "t9",
+               "cwd": str(self.repo), "state": "queued", "ours": True}
+        rec.update(fields)
+        self.write_ledger({"ship_mode": "scratch", "lanes": {"lane": rec}})
+
+    def expose_tab(self, cwd=None):
+        self.tabs = [{"tab_id": "t9", "label": "lane", "number": 3}]
+        self.panes = [{"pane_id": "p9", "tab_id": "t9",
+                       "cwd": cwd if cwd is not None else str(self.repo)}]
+
+    def test_reclaim_reuses_recorded_model_and_extras(self):
+        self.write_lane(model="deepseek/deepseek-flash",
+                        extra=["--verbose"])
+        self.expose_tab()
+        code, out, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result.get("reclaimed"))
+        self.assertEqual((result["pane"], result["tab"]), ("p9", "t9"))
+        call = self.start_call()
+        self.assertIn("deepseek/deepseek-flash", call)
+        self.assertIn("--verbose", call)
+        self.assertFalse(any(c[:2] == ("tab", "create") for c in self.calls))
+        rec = self.read_ledger()["lanes"]["lane"]
+        self.assertEqual(rec["model"], "deepseek/deepseek-flash")
+        self.assertEqual(rec["extra"], ["--verbose"])
+
+    def test_current_argv_overrides_record(self):
+        self.write_lane(model="deepseek/deepseek-flash",
+                        extra=["--verbose"])
+        self.expose_tab()
+        code, out, err = self.spawn(
+            ["lane", "--kind", "pi", "--model", "other/other-model",
+             "--", "--quiet"])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result.get("reclaimed"))
+        call = self.start_call()
+        self.assertIn("other/other-model", call)
+        self.assertIn("--quiet", call)
+        self.assertNotIn("deepseek/deepseek-flash", call)
+        self.assertNotIn("--verbose", call)
+        rec = self.read_ledger()["lanes"]["lane"]
+        self.assertEqual(rec["model"], "other/other-model")
+        self.assertEqual(rec["extra"], ["--quiet"])
+
+    def test_explicit_model_keeps_recorded_extras_without_ddash(self):
+        self.write_lane(model="deepseek/deepseek-flash",
+                        extra=["--verbose"])
+        self.expose_tab()
+        code, out, err = self.spawn(
+            ["lane", "--kind", "pi", "--model", "other/other-model"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertIn("other/other-model", call)
+        self.assertIn("--verbose", call)
+
+    def test_reclaim_muse_effort_override_reuses_recorded_model(self):
+        self.write_lane(kind="muse", model="muse-spark-1.3-contributor",
+                        effort="low", extra=[])
+        self.expose_tab()
+        code, out, err = self.spawn(
+            ["lane", "--kind", "muse", "--reasoning-effort", "high"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(call[call.index("--reasoning-effort") + 1], "high")
+        self.assertIn("muse-spark-1.3-contributor", call)
+        rec = self.read_ledger()["lanes"]["lane"]
+        self.assertEqual(rec["effort"], "high")
+
+    def test_no_live_agent_no_recorded_tab_creates_fresh(self):
+        self.write_ledger({"ship_mode": "scratch", "lanes": {
+            "lane": {"kind": "pi", "state": "queued"}}})
+        code, out, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertFalse(result.get("reclaimed", False))
+        self.assertEqual((result["pane"], result["tab"]), ("p1", "t1"))
+        self.assertTrue(any(c[:2] == ("tab", "create") for c in self.calls))
+        rec = self.read_ledger()["lanes"]["lane"]
+        self.assertEqual(rec["extra"], [])
+
+    def test_reclaim_kind_mismatch_dies(self):
+        self.write_lane(model="deepseek/deepseek-flash", extra=[])
+        self.expose_tab()
+        code, out, err = self.spawn(["lane", "--kind", "muse"])
+        self.assertEqual(code, 1)
+        self.assertIn("recorded as kind pi", err)
+        self.assertFalse(any(c[:2] == ("agent", "start") for c in self.calls))
+        self.assertFalse(any(c[:2] == ("tab", "create") for c in self.calls))
+
+    def test_reclaim_foreign_cwd_dies(self):
+        self.write_lane(model="deepseek/deepseek-flash", extra=[])
+        self.expose_tab(cwd="/tmp/elsewhere")
+        code, out, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 1)
+        self.assertIn("does not match this project", err)
+        self.assertFalse(any(c[:2] == ("agent", "start") for c in self.calls))
+        self.assertFalse(any(c[:2] == ("tab", "create") for c in self.calls))
+
+
 class LandDirtyPaths(HerdBase):
     def land(self, lane):
         out, err = io.StringIO(), io.StringIO()
