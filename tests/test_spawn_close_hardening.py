@@ -29,6 +29,39 @@ class StatusAgentColumn(HerdBase):
         w2 = next(ln for ln in text.splitlines() if ln.startswith("w2"))
         self.assertIn("DEAD", w2)
 
+    def status_text(self, ledger, live):
+        out = io.StringIO()
+        self.write_ledger(ledger)
+        with mock.patch.object(self.herd, "live_agents", lambda: live), \
+                mock.patch.object(self.herd, "ensure_server",
+                                  lambda: False), \
+                contextlib.redirect_stdout(out):
+            self.herd.cmd_status([])
+        return out.getvalue()
+
+    def test_status_lists_unrecorded_live_agents_as_strays(self):
+        text = self.status_text(
+            {"ship_mode": "scratch", "lanes": {}},
+            {"stray": {"name": "stray", "agent": "muse",
+                       "agent_status": "idle", "pane_id": "p9"}})
+        stray = next(ln for ln in text.splitlines()
+                       if ln.startswith("stray "))
+        self.assertIn("idle", stray)
+        self.assertIn("herd adopt", text)
+
+    def test_status_hides_own_ops_and_known_lanes(self):
+        scoped = self.herd.ops_agent_name()
+        text = self.status_text(
+            {"ship_mode": "scratch", "lanes": {
+                "kept": {"kind": "muse", "state": "implementing"}}},
+            {"kept": {"name": "kept", "agent": "muse",
+                      "agent_status": "working"},
+             scoped: {"name": scoped, "agent": "muse",
+                      "agent_status": "idle"},
+             "ops": {"name": "ops", "agent": "muse",
+                     "agent_status": "idle", "cwd": str(self.repo)}})
+        self.assertNotIn("strays", text)
+
 
 class HomeLedgerGuard(HerdBase):
     def use_home_as_project(self):
