@@ -55,6 +55,8 @@ The simplified view has four seats: **you (the captain)** talk to one **orchestr
 
 A **lane** is a real interactive agent session, not a background job. Click any tab to watch it work, scroll its output, or type into it. New tab is `prefix+c`, switch with `prefix+n` / `prefix+p`, detach with `prefix+q`; everything keeps running after you detach.
 
+On a new machine or after an install change, run `herd doctor` first: it reports what would block a spawn (server, backend CLIs, skill, keys) — gate on its `ready` field.
+
 The loop the orchestrator runs per delegated task looks like this:
 
 ```sh

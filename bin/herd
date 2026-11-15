@@ -4,7 +4,7 @@
 One command per orchestrator intent; all herdr mechanics live here.
 Ledger: <project>/.herd/ledger.json  (project = cwd, or HERD_PROJECT).
 """
-import fcntl, hashlib, json, os, re, secrets, subprocess, sys, tempfile, time
+import fcntl, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
 try:
     import tomllib
 except ImportError:  # Python < 3.11 (e.g. macOS system 3.9)
@@ -1760,6 +1760,38 @@ def cmd_close(argv):
     print(json.dumps({"ok": True, "lane": lane}))
 
 
+def cmd_doctor(_argv):
+    """Read-only preflight: report what would block a spawn before the
+    first lane starts. Always exits 0; gate on the `ready` field."""
+    checks = []
+
+    def check(name, ok, detail=""):
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    binary = shutil.which("herdr")
+    check("herdr_binary", binary, binary or "not on PATH")
+    up = server_up() if binary else False
+    check("herdr_server", up, "answering" if up else "not answering")
+    backends = {}
+    for kind in ("muse", "pi"):
+        path = shutil.which(kind)
+        backends[kind] = bool(path)
+        check(f"backend_{kind}", path,
+              path or f"{kind} CLI not on PATH")
+    for kind in ("claude", "codex"):
+        path = shutil.which(kind)
+        check(f"backend_{kind}", path,
+              path or f"{kind} CLI not on PATH (optional, inherited roster)")
+    skill = ops_skill_dir()
+    check("fleet_skill", skill,
+          skill or "skills/herdr-fleet/SKILL.md missing next to herd")
+    key = bool(os.environ.get("DEEPSEEK_API_KEY"))
+    check("deepseek_key", key,
+          "set" if key else "DEEPSEEK_API_KEY unset (DeepSeek lanes need it)")
+    ready = bool(binary and up and any(backends.values()) and skill)
+    print(json.dumps({"ok": True, "ready": ready, "checks": checks}))
+
+
 def cmd_notify(argv):
     title = argv[0]
     body = argv[argv.index("--body") + 1] if "--body" in argv else ""
@@ -1769,7 +1801,7 @@ def cmd_notify(argv):
 
 CMDS = {"spawn": cmd_spawn, "send": cmd_send, "watch": cmd_watch, "status": cmd_status,
         "set": cmd_set, "triage": cmd_triage, "land": cmd_land, "close": cmd_close,
-        "notify": cmd_notify, "ops": cmd_ops}
+        "notify": cmd_notify, "ops": cmd_ops, "doctor": cmd_doctor}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
