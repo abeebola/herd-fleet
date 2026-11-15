@@ -871,8 +871,6 @@ def cmd_spawn(argv):
     while i < len(argv):
         a = argv[i]
         if a == "--kind":
-            if i + 1 >= len(argv):
-                die("--kind requires a value")
             kind = argv[i + 1]; i += 2
         elif a == "--cwd":
             if i + 1 >= len(argv):
@@ -1862,7 +1860,7 @@ def cmd_status(_argv):
 
 
 def cmd_set(argv):
-    if not argv:
+    if not argv or argv[0].startswith("-"):
         die("usage: herd set muse_model <id> | ship_mode <mode> | "
             "<lane> <key=value> ...")
 
@@ -1892,7 +1890,7 @@ def cmd_set(argv):
 
 
 def cmd_triage(argv):
-    if not argv:
+    if not argv or argv[0].startswith("-"):
         die("usage: herd triage <findings-file> [--backlog <file>] "
             "[--promote <ids>]")
     ffile = argv[0]

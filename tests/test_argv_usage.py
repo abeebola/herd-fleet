@@ -45,6 +45,12 @@ class BareVerbUsage(HerdBase):
     def test_triage_bare_prints_usage(self):
         self.assert_usage(self.herd.cmd_triage, [])
 
+    def test_triage_flag_first_prints_usage(self):
+        self.assert_usage(self.herd.cmd_triage, ["--backlog", "backlog.md"])
+
+    def test_set_flag_first_prints_usage(self):
+        self.assert_usage(self.herd.cmd_set, ["--bogus"])
+
     def test_set_bare_prints_usage(self):
         self.assert_usage(self.herd.cmd_set, [])
 
@@ -55,6 +61,7 @@ class BareVerbUsage(HerdBase):
         self.assertNotIn("Traceback", err)
 
     def test_set_muse_model_without_value_dies(self):
+        # Regression pin only: this guard pre-dates the bare-verb fix.
         code, _, err = self.run_cmd(self.herd.cmd_set, ["muse_model"])
         self.assertEqual(code, 1)
         self.assertIn("muse_model requires a value", err)
