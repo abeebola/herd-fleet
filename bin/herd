@@ -859,6 +859,7 @@ def cmd_spawn(argv):
     spawn_model = None
     spawn_effort = None
     timeout_flag = None
+    saw_ddash = False
     i = 1
     while i < len(argv):
         a = argv[i]
@@ -873,7 +874,7 @@ def cmd_spawn(argv):
         elif a == "--profile":
             profile = argv[i + 1]; i += 2
         elif a == "--":
-            extra = argv[i + 1:]; break
+            extra = argv[i + 1:]; saw_ddash = True; break
         elif a == "--model" and kind in ("pi", "muse") and "--model" not in baked:
             # HERD-FLEET: pi bakes no --model (neutral roster) and neither
             # does muse (its default is role-based, applied below), so a
@@ -940,6 +941,13 @@ def cmd_spawn(argv):
             # pane we created; a rebound name is not ours to close
             rec["ours"] = bool(rec.get("ours")) and same_pane
             rec.update(kind=kind, pane=a["pane_id"], tab=a["tab_id"])
+            # explicit argv refreshes the recorded launch; gaps keep it
+            if spawn_model is not None and kind in ("pi", "muse"):
+                rec["model"] = spawn_model
+            if spawn_effort is not None:
+                rec["effort"] = spawn_effort
+            if saw_ddash:
+                rec["extra"] = list(extra)
             rec.setdefault("state", "queued")
             return rec["pane"]
         pane = mutate(adopt)
@@ -948,6 +956,29 @@ def cmd_spawn(argv):
             out["warning"] = cwd_warning
         print(json.dumps(out))
         return
+    # Post-restart reclaim: the lane is recorded, no live agent carries
+    # its name, and its tab sits orphaned. Restart in place instead of
+    # stacking a fresh tab. Current argv wins outright; gaps fall back
+    # to the recorded launch, then to today's defaults. Fail closed on
+    # a recorded kind mismatch or a demonstrably foreign tab cwd.
+    old = load()["lanes"].get(lane) if lane not in alive else None
+    dead = dead_lane_tab(alive, lane, old)
+    if dead is not None:
+        if old.get("kind") not in (None, kind):
+            die(f"lane '{lane}' is recorded as kind {old.get('kind')}; "
+                f"spawn with --kind {old.get('kind')} to reclaim it")
+        proj = os.path.realpath(PROJECT)
+        rpcwd = os.path.realpath(dead["cwd"])
+        own_wt = old.get("cwd") and rpcwd == os.path.realpath(old["cwd"])
+        if rpcwd != proj and not rpcwd.startswith(proj + os.sep) and not own_wt:
+            die(f"recorded tab for lane '{lane}' does not match this "
+                f"project (cwd {dead['cwd']}); pick another lane name")
+        if spawn_model is None:
+            spawn_model = old.get("model")
+        if spawn_effort is None:
+            spawn_effort = old.get("effort")
+        if not saw_ddash:
+            extra = list(old.get("extra") or [])
     if kind == "muse" and spawn_model is None:
         # Ledger default wins over the built-in; an explicit --model
         # already won above. The contributor pin below still follows
@@ -968,6 +999,54 @@ def cmd_spawn(argv):
         # Spawn-level route rides last, so it wins over extras (matching
         # pi's own last-wins) and feeds the model verification below.
         kargs += ["--model", spawn_model]
+    if dead is not None:
+        # Reclaimed tabs are left alone on failure (unlike fresh tabs,
+        # there is nothing we created to clean up).
+        print(f"note: reclaiming recorded tab {dead['tab']} for lane "
+              f"'{lane}'", file=sys.stderr)
+        try:
+            pretrust(kind, dead["cwd"])
+        except Exception as exc:
+            print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
+        t0 = time.time()
+        rc, d = _start_agent(lane, kind, dead["pane"], kargs, timeout_ms)
+        if rc != 0:
+            die(f"agent start failed: {d}")
+        model_req = None
+        if kind in ("pi", "muse"):
+            for j, a in enumerate(kargs):
+                if a == "--model" and j + 1 < len(kargs):
+                    model_req = kargs[j + 1]  # last wins, matching pi itself
+        model_ok = verify_model_banner(lane, model_req)
+        lane_model = spawn_model if kind in ("pi", "muse") else None
+
+        def refresh(led):
+            rec = led["lanes"].setdefault(lane, {})
+            rec.update(kind=kind, pane=dead["pane"], tab=dead["tab"])
+            if dead.get("cwd"):
+                rec["cwd"] = dead["cwd"]
+            rec["extra"] = list(extra)
+            if lane_model:
+                rec["model"] = lane_model
+            elif kind not in ("pi", "muse"):
+                rec.pop("model", None)
+            if spawn_effort is not None:
+                rec["effort"] = spawn_effort
+            else:
+                rec.pop("effort", None)
+            rec.setdefault("state", "queued")
+        mutate(refresh)
+        out = {"ok": True, "lane": lane, "reclaimed": True,
+               "pane": dead["pane"], "tab": dead["tab"], "cwd": dead["cwd"],
+               "startup_ms": int((time.time() - t0) * 1000)}
+        if lane_model:
+            out["model"] = lane_model
+        if model_req:
+            out["model_verified"] = model_ok
+        if cwd_warning:
+            out["warning"] = cwd_warning
+        print(json.dumps(out))
+        return
     target = None
     t0 = time.time()
     for attempt in range(2):
@@ -1015,6 +1094,9 @@ def cmd_spawn(argv):
     lane_model = spawn_model if kind in ("pi", "muse") else None
     if lane_model:
         rec["model"] = lane_model
+    rec["extra"] = list(extra)
+    if spawn_effort is not None:
+        rec["effort"] = spawn_effort
     mutate(lambda led: led["lanes"].__setitem__(lane, rec))
     out = {"ok": True, "lane": lane, "pane": target["pane"],
            "tab": target["tab"], "cwd": target["cwd"],
@@ -1113,6 +1195,34 @@ def dead_ops_tab(alive, name):
             return {"tab": tab["tab_id"], "pane": pane["pane_id"],
                     "cwd": pcwd or PROJECT}
     return None
+
+
+def dead_lane_tab(alive, lane, rec):
+    """Recorded-tab reclaim candidate for `lane`, or None.
+
+    Post-restart the ledger's tab can outlive its agent (layout persists,
+    agents do not); restarting in place beats stacking a fresh tab. None
+    means spawn fresh: lane unrecorded, no recorded tab, tab gone,
+    paneless, or claimed by a live agent under another name."""
+    tab_id = (rec or {}).get("tab")
+    if not tab_id:
+        return None
+    if any(a.get("tab_id") == tab_id for a in alive.values()):
+        return None
+    rc, d = herdr("tab", "list")
+    if rc != 0:
+        return None
+    if tab_id not in {t.get("tab_id")
+                      for t in d.get("result", {}).get("tabs", [])}:
+        return None
+    rc, d = herdr("pane", "list")
+    if rc != 0:
+        return None
+    pane = _reclaim_pane(tab_id, d.get("result", {}).get("panes", []))
+    if pane is None:
+        return None
+    pcwd = pane.get("cwd") or rec.get("cwd") or PROJECT
+    return {"tab": tab_id, "pane": pane["pane_id"], "cwd": pcwd}
 
 
 def _start_agent(name, kind, pane, kargs, timeout_ms):
