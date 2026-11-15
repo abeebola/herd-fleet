@@ -1922,6 +1922,74 @@ def cmd_doctor(_argv):
     print(json.dumps({"ok": True, "ready": ready, "checks": checks}))
 
 
+def cmd_adopt(argv):
+    """Record a live agent as a lane so send/watch work, without starting
+    anything. Addressing is by live name everywhere, so the lane takes the
+    agent's live name: `herd adopt <name> [--pane <id>] [--kind <kind>]`.
+    With --pane the pane's agent must carry that same name. The tab is not
+    ours: `herd close` will refuse it. Already-recorded lanes are refused
+    (re-run `herd spawn <lane> --kind ...` to re-adopt those)."""
+    lane, kind, pane = None, None, None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--kind":
+            if i + 1 >= len(argv):
+                die("--kind requires a value")
+            kind = argv[i + 1]
+            i += 2
+        elif a == "--pane":
+            if i + 1 >= len(argv):
+                die("--pane requires a value")
+            pane = argv[i + 1]
+            i += 2
+        elif a.startswith("-"):
+            die(f"unknown arg {a}")
+        elif lane is None:
+            lane = a
+            i += 1
+        else:
+            die(f"unexpected arg {a}")
+    if lane is None:
+        die("usage: herd adopt <name> [--pane <id>] [--kind <kind>]")
+    ensure_server()
+    alive = live_agents()
+    if pane is not None:
+        matches = [n for n, a in alive.items()
+                   if a.get("pane_id") == pane]
+        if len(matches) != 1:
+            die(f"pane {pane} matches {len(matches)} live agents; "
+                f"adopt by live name instead")
+        if matches[0] != lane:
+            die(f"pane {pane} runs live agent '{matches[0]}'; "
+                f"adopt under that name (addressing is by live name)")
+    rec_a = alive.get(lane)
+    if rec_a is None:
+        die(f"no live agent named {lane}"
+            + (f" (pass --pane <id> to pinpoint it)" if pane is None else ""))
+    if kind is not None and rec_a.get("agent") != kind:
+        die(f"live agent '{lane}' runs kind {rec_a.get('agent')}; "
+            f"close it before adopting as {kind}")
+    acwd = os.path.realpath(rec_a.get("cwd") or "/nonexistent")
+    proj = os.path.realpath(PROJECT)
+    if acwd != proj and not acwd.startswith(proj + os.sep):
+        die(f"live agent '{lane}' does not match this project "
+            f"(cwd {acwd}); pick another lane name")
+    if lane in load().get("lanes", {}):
+        die(f"lane {lane} is already recorded; send/watch work "
+            f"(re-run herd spawn {lane} --kind {rec_a.get('agent')} "
+            f"to re-adopt it)")
+    rec = {"kind": rec_a.get("agent"), "pane": rec_a.get("pane_id"),
+           "tab": rec_a.get("tab_id"), "cwd": acwd, "state": "queued",
+           "ours": False}
+    mutate(lambda led: led["lanes"].__setitem__(lane, rec))
+    print(json.dumps({"ok": True, "lane": lane, "adopted": True,
+                      "pane": rec["pane"], "tab": rec["tab"],
+                      "kind": rec["kind"]}))
+    print(f"note: tab {rec['tab']} was not created by herd; "
+          f"herd close will refuse it", file=sys.stderr)
+
+
 def cmd_notify(argv):
     title = argv[0]
     body = argv[argv.index("--body") + 1] if "--body" in argv else ""
@@ -1931,7 +1999,8 @@ def cmd_notify(argv):
 
 CMDS = {"spawn": cmd_spawn, "send": cmd_send, "watch": cmd_watch, "status": cmd_status,
         "set": cmd_set, "triage": cmd_triage, "land": cmd_land, "close": cmd_close,
-        "notify": cmd_notify, "ops": cmd_ops, "doctor": cmd_doctor}
+        "notify": cmd_notify, "ops": cmd_ops, "doctor": cmd_doctor,
+        "adopt": cmd_adopt}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
