@@ -817,6 +817,7 @@ def cmd_spawn(argv):
             die(f"unknown arg {a}")
     if not kind:
         die("--kind required")
+    check_agent_name(lane, "lane name")
     cwd = os.path.realpath(os.path.join(PROJECT, cwd))
     _ensure_herd_gitignored()
     cwd_warning = None if use_worktree else _spawn_cwd_warning(cwd)
@@ -964,6 +965,22 @@ def ops_skill_dir():
     return None
 
 
+# herdr agent names start with a lowercase letter, hold only lowercase
+# letters, digits, '-' or '_' and run 1-32 characters. The scoped ops name
+# keeps a 12-hex digest of the full path (same-basename projects never
+# collide) and trims the slug so the whole name fits: 4 + 15 + 1 + 12.
+OPS_NAME_SLUG_LEN = 15
+
+
+def check_agent_name(name, what="agent name"):
+    """Fail fast on names herdr would reject at agent start, after a tab
+    was already created. Matches herdr's invalid_agent_name rule."""
+    if not re.fullmatch(r"[a-z][a-z0-9-_]{0,31}", name or ""):
+        die(f"invalid {what} {name!r}: herdr agent names start with a "
+            f"lowercase letter and hold only lowercase letters, digits, "
+            f"'-' or '_' (1-32 characters)")
+
+
 def ops_agent_name(explicit=None):
     # Per-project identity: slug of the directory basename plus a hash of
     # the canonical absolute path, so same-basename projects never collide.
@@ -971,7 +988,7 @@ def ops_agent_name(explicit=None):
         return explicit
     canon = os.path.realpath(PROJECT)
     slug = (re.sub(r"[^a-z0-9]+", "-", os.path.basename(canon).lower())
-                  .strip("-")[:32].rstrip("-")) or "proj"
+                  .strip("-")[:OPS_NAME_SLUG_LEN].rstrip("-")) or "proj"
     digest = hashlib.sha1(canon.encode()).hexdigest()[:12]
     return f"ops-{slug}-{digest}"
 
@@ -1093,6 +1110,7 @@ def cmd_ops(argv):
             if i + 1 >= len(argv):
                 die("--name requires a value")
             name_override = argv[i + 1]
+            check_agent_name(name_override, "--name")
             i += 2
         else:
             die(f"unknown arg {a}")
@@ -1105,6 +1123,7 @@ def cmd_ops(argv):
     ensure_server()
     alive = live_agents()
     ops_name = ops_agent_name(name_override)
+    check_agent_name(ops_name, "--name" if name_override else "ops name")
 
     def name_hint():
         # --name renames the agent; it never scopes a session. Say where
