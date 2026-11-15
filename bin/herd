@@ -849,6 +849,8 @@ def _cleanup_spawn_target(target):
 
 def cmd_spawn(argv):
     _refuse_new_home_ledger()
+    if not argv or argv[0].startswith("-"):
+        die("usage: herd spawn <lane> --kind <kind> [...]")
     lane = argv[0]
     kind = None
     for j, arg in enumerate(argv[1:], 1):
@@ -869,6 +871,8 @@ def cmd_spawn(argv):
     while i < len(argv):
         a = argv[i]
         if a == "--kind":
+            if i + 1 >= len(argv):
+                die("--kind requires a value")
             kind = argv[i + 1]; i += 2
         elif a == "--cwd":
             if i + 1 >= len(argv):
@@ -1485,6 +1489,9 @@ def cmd_ops(argv):
 
 
 def cmd_send(argv):
+    if not argv or argv[0].startswith("-"):
+        die("usage: herd send <lane> [--file <file>] [--review] "
+            "[--refocus] [--state <state>] [<prompt>]")
     lane = argv[0]
     src, review, state, refocus = None, False, None, False
     i = 1
@@ -1855,6 +1862,10 @@ def cmd_status(_argv):
 
 
 def cmd_set(argv):
+    if not argv:
+        die("usage: herd set muse_model <id> | ship_mode <mode> | "
+            "<lane> <key=value> ...")
+
     def apply(led):
         if argv[0] == "muse_model":
             # Project-level muse default, next to ship_mode. spawn/ops
@@ -1864,6 +1875,8 @@ def cmd_set(argv):
             led["muse_model"] = argv[1]
             return
         if argv[0] == "ship_mode":
+            if len(argv) < 2 or not argv[1]:
+                die("ship_mode requires a value")
             led["ship_mode"] = argv[1]
             return
         rec = led["lanes"].get(argv[0]) or die(f"unknown lane {argv[0]}")
@@ -1879,6 +1892,9 @@ def cmd_set(argv):
 
 
 def cmd_triage(argv):
+    if not argv:
+        die("usage: herd triage <findings-file> [--backlog <file>] "
+            "[--promote <ids>]")
     ffile = argv[0]
     if "--backlog" in argv:
         try:
@@ -1941,6 +1957,8 @@ def cmd_triage(argv):
 
 
 def cmd_land(argv):
+    if not argv or argv[0].startswith("-"):
+        die("usage: herd land <lane>")
     lane = argv[0]
     led = load()
     rec = led["lanes"].get(lane) or die(f"unknown lane {lane}")
@@ -2024,6 +2042,8 @@ def _integrated(path, worktree):
 
 
 def cmd_close(argv):
+    if not argv or argv[0].startswith("-"):
+        die("usage: herd close <lane> [--force] [--integrated]")
     lane = argv[0]
     force = "--force" in argv
     integrated = "--integrated" in argv
