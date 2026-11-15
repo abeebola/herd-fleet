@@ -19,9 +19,31 @@ WORKTREES = os.path.expanduser("~/.herdr/worktrees")
 WORKSPACE = os.environ.get("HERD_WORKSPACE")  # optional herdr workspace for new lanes
 SEVERITIES = {"disastrous", "architectural", "blocking", "major", "minor", "nit"}
 # herdr waits 30s for agent readiness by default (max 300000ms). Cold starts
-# routinely exceed that (muse + skill load, codex TUI >30s), so herd asks for
-# 180s on every start, all kinds. Env override must stay within herdr's max.
-AGENT_START_TIMEOUT_MS = str(min(300000, int(os.environ.get("HERD_AGENT_START_TIMEOUT_MS", "180000"))))
+# routinely exceed that (muse + skill load, codex TUI >30s), so herd budgets
+# 180s per kind until observed otherwise. Precedence: explicit --timeout
+# flag, then HERD_AGENT_START_TIMEOUT_MS, then the per-kind default.
+AGENT_START_TIMEOUT_KIND_MS = {"muse": 180000, "pi": 180000,
+                               "codex": 180000, "claude": 180000}
+AGENT_START_TIMEOUT_MAX_MS = 300000
+
+
+def agent_start_timeout(kind, flag_ms=None):
+    """Effective startup budget in ms, as a string for herdr's --timeout."""
+    raw = flag_ms
+    if raw is None:
+        raw = os.environ.get("HERD_AGENT_START_TIMEOUT_MS")
+    if raw is None:
+        return str(AGENT_START_TIMEOUT_KIND_MS.get(kind, 180000))
+    try:
+        ms = int(raw)
+    except (TypeError, ValueError):
+        die(f"invalid agent-start timeout {raw!r}: "
+            f"milliseconds as an integer")
+    if ms > AGENT_START_TIMEOUT_MAX_MS:
+        print(f"note: startup timeout clamped to herdr max "
+              f"{AGENT_START_TIMEOUT_MAX_MS}ms", file=sys.stderr)
+        ms = AGENT_START_TIMEOUT_MAX_MS
+    return str(ms)
 HANDBACK_SEVS = {"disastrous", "architectural", "blocking"}
 LANDABLE = {"reviewed", "done", "user-review"}
 
@@ -836,6 +858,7 @@ def cmd_spawn(argv):
     no_nudge = False
     spawn_model = None
     spawn_effort = None
+    timeout_flag = None
     i = 1
     while i < len(argv):
         a = argv[i]
@@ -864,6 +887,10 @@ def cmd_spawn(argv):
             if i + 1 >= len(argv):
                 die(f"{a} requires a value")
             spawn_effort = argv[i + 1]; i += 2
+        elif a == "--timeout":
+            if i + 1 >= len(argv):
+                die("--timeout requires a value in milliseconds")
+            timeout_flag = argv[i + 1]; i += 2
         elif a in baked:
             arity = baked[a]
             if arity and i + 1 >= len(argv):
@@ -876,6 +903,7 @@ def cmd_spawn(argv):
     if not kind:
         die("--kind required")
     check_agent_name(lane, "lane name")
+    timeout_ms = agent_start_timeout(kind, timeout_flag)
     cwd = os.path.realpath(os.path.join(PROJECT, cwd))
     _ensure_herd_gitignored()
     cwd_warning = None if use_worktree else _spawn_cwd_warning(cwd)
@@ -941,6 +969,7 @@ def cmd_spawn(argv):
         # pi's own last-wins) and feeds the model verification below.
         kargs += ["--model", spawn_model]
     target = None
+    t0 = time.time()
     for attempt in range(2):
         target = _create_spawn_target(lane, cwd, use_worktree, env)
         try:
@@ -951,7 +980,7 @@ def cmd_spawn(argv):
             print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
         args = ["agent", "start", lane, "--kind", kind,
                 "--pane", target["pane"],
-                "--timeout", AGENT_START_TIMEOUT_MS]
+                "--timeout", timeout_ms]
         if kargs:
             args += ["--", *kargs]
         for _ in range(10):  # fresh tab's shell may not be at its prompt yet
@@ -989,7 +1018,8 @@ def cmd_spawn(argv):
     mutate(lambda led: led["lanes"].__setitem__(lane, rec))
     out = {"ok": True, "lane": lane, "pane": target["pane"],
            "tab": target["tab"], "cwd": target["cwd"],
-           "branch": target["branch"]}
+           "branch": target["branch"],
+           "startup_ms": int((time.time() - t0) * 1000)}
     if lane_model:
         out["model"] = lane_model
     if model_req:
@@ -1085,12 +1115,12 @@ def dead_ops_tab(alive, name):
     return None
 
 
-def _start_agent(name, kind, pane, kargs):
+def _start_agent(name, kind, pane, kargs, timeout_ms):
     """Start an agent, riding out transient pane-busy races. Returns
     (rc, data); the caller decides cleanup (fresh tabs are removed on
     failure, reclaimed ones are left alone)."""
     args = ["agent", "start", name, "--kind", kind, "--pane", pane,
-            "--timeout", AGENT_START_TIMEOUT_MS]
+            "--timeout", timeout_ms]
     if kargs:
         args += ["--", *kargs]
     for _ in range(10):
@@ -1118,6 +1148,7 @@ def cmd_ops(argv):
     effort = None
     session, name_override = None, None
     saw_ddash = False
+    timeout_flag = None
     # Pre-scan --kind (up to --) so the --model/--reasoning-effort gates
     # judge the final kind, not the default, whatever the arg order.
     for j, arg in enumerate(argv):
@@ -1162,10 +1193,16 @@ def cmd_ops(argv):
             name_override = argv[i + 1]
             check_agent_name(name_override, "--name")
             i += 2
+        elif a == "--timeout":
+            if i + 1 >= len(argv):
+                die("--timeout requires a value in milliseconds")
+            timeout_flag = argv[i + 1]
+            i += 2
         else:
             die(f"unknown arg {a}")
     if extra is None:
         extra = []
+    timeout_ms = agent_start_timeout(kind, timeout_flag)
     global CLI_SESSION
     # HERD_SESSION is folded here so it scopes `ops` only; every other
     # verb rides the pane's HERDR_SOCKET_PATH untouched.
@@ -1271,7 +1308,8 @@ def cmd_ops(argv):
             pretrust(kind, dead["cwd"])
         except Exception as exc:
             print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
-        rc, d = _start_agent(ops_name, kind, dead["pane"], kargs)
+        t0 = time.time()
+        rc, d = _start_agent(ops_name, kind, dead["pane"], kargs, timeout_ms)
         if rc != 0:
             die(f"agent start failed: {d}")
         out = {"ok": True, "ops": True, "reclaimed": True,
@@ -1280,6 +1318,7 @@ def cmd_ops(argv):
                "cwd": dead["cwd"], "kind": kind}
         if model_req:
             out["model_verified"] = verify_model_banner(ops_name, model_req)
+        out["startup_ms"] = int((time.time() - t0) * 1000)
         print(json.dumps(out))
         remember_launch()
         name_hint()
@@ -1290,7 +1329,8 @@ def cmd_ops(argv):
         pretrust(kind, target["cwd"])
     except Exception as exc:
         print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
-    rc, d = _start_agent(ops_name, kind, target["pane"], kargs)
+    t0 = time.time()
+    rc, d = _start_agent(ops_name, kind, target["pane"], kargs, timeout_ms)
     if rc != 0:
         _cleanup_spawn_target(target)
         die(f"agent start failed: {d}")
@@ -1299,6 +1339,7 @@ def cmd_ops(argv):
              "cwd": target["cwd"], "kind": kind}
     if model_req:
         out["model_verified"] = verify_model_banner(ops_name, model_req)
+    out["startup_ms"] = int((time.time() - t0) * 1000)
     print(json.dumps(out))
     remember_launch()
     name_hint()

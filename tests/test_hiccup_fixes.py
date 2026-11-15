@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 from unittest import mock
 
@@ -224,6 +225,49 @@ class SpawnHiccups(HerdBase):
         code, out, err = self.spawn(["lane", "--kind", "pi", "--bogus"])
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(json.loads(err)["error"], "unknown arg --bogus")
+
+    def test_spawn_timeout_flag_rides_agent_start(self):
+        code, out, err = self.spawn(["lane", "--kind", "pi",
+                                     "--timeout", "60000"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--timeout") + 1], "60000")
+
+    def test_spawn_reports_startup_ms(self):
+        code, out, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        ms = json.loads(out)["startup_ms"]
+        self.assertIsInstance(ms, int)
+        self.assertGreaterEqual(ms, 0)
+
+    def test_spawn_invalid_timeout_dies_before_tab_create(self):
+        code, _, err = self.spawn(["lane", "--kind", "pi",
+                                   "--timeout", "soon"])
+        self.assertEqual(code, 1)
+        self.assertIn("invalid agent-start timeout", err)
+        self.assertFalse(any(c[:2] == ("tab", "create")
+                             for c in self.calls))
+
+    def test_timeout_env_override_and_clamp(self):
+        with mock.patch.dict(os.environ,
+                             {"HERD_AGENT_START_TIMEOUT_MS": "45000"}):
+            code, _, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.start_call()[
+            self.start_call().index("--timeout") + 1], "45000")
+        with mock.patch.dict(os.environ,
+                             {"HERD_AGENT_START_TIMEOUT_MS": "9999999"}):
+            code, _, err = self.spawn(["lane2", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.start_call()[
+            self.start_call().index("--timeout") + 1], "300000")
+        self.assertIn("clamped", err)
+
+    def test_timeout_table_within_herdr_max(self):
+        for kind, ms in self.herd.AGENT_START_TIMEOUT_KIND_MS.items():
+            self.assertLessEqual(ms, self.herd.AGENT_START_TIMEOUT_MAX_MS)
+        self.assertEqual(self.herd.agent_start_timeout("muse", None),
+                         "180000")
 
     def test_overlong_lane_name_dies_before_tab_create(self):
         code, _, err = self.spawn(["x" * 33, "--kind", "pi"])
