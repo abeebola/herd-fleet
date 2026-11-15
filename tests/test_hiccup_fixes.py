@@ -148,6 +148,58 @@ class SpawnHiccups(HerdBase):
         self.assertEqual(call[call.index("--contributor-mode") + 1], "on")
         self.assertEqual(json.loads(out)["model"], "muse-wonder-1.0")
 
+    def test_muse_spawn_uses_ledger_default_model(self):
+        # Project decision: ledger muse_model replaces the built-in
+        # default, with no contributor pin of its own.
+        self.write_ledger({"ship_mode": "scratch", "lanes": {},
+                           "muse_model": "muse-spark-1.2"})
+        code, out, err = self.spawn(["impl-a", "--kind", "muse"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], "muse-spark-1.2")
+        self.assertNotIn("--contributor-mode", call)
+        self.assertEqual(json.loads(out)["model"], "muse-spark-1.2")
+
+    def test_muse_spawn_explicit_model_wins_over_ledger(self):
+        self.write_ledger({"ship_mode": "scratch", "lanes": {},
+                           "muse_model": "muse-spark-1.2"})
+        code, out, err = self.spawn(
+            ["impl-a", "--kind", "muse", "--model", "muse-wonder-1.0"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
+        self.assertEqual(call[call.index("--contributor-mode") + 1], "on")
+        self.assertEqual(json.loads(out)["model"], "muse-wonder-1.0")
+
+    def test_muse_spawn_without_ledger_default_falls_back_to_builtin(self):
+        code, out, err = self.spawn(["impl-a", "--kind", "muse"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--model") + 1],
+                         self.herd.MUSE_DEFAULT_MODEL)
+
+    def test_set_muse_model_stores_ledger_default(self):
+        self.write_ledger({"ship_mode": "merge",
+                           "lanes": {"a": {"state": "queued"}}})
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.herd.cmd_set(["muse_model", "muse-spark-1.2"])
+        self.assertTrue(json.loads(out.getvalue())["ok"])
+        led = self.read_ledger()
+        self.assertEqual(led["muse_model"], "muse-spark-1.2")
+        self.assertEqual(led["ship_mode"], "merge")
+        self.assertEqual(led["lanes"], {"a": {"state": "queued"}})
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                self.herd.cmd_set(["muse_model"])
+                missing_code = 0
+            except SystemExit as exc:
+                missing_code = exc.code
+        self.assertEqual(missing_code, 1)
+
     def test_truly_unknown_flag_still_fails(self):
         code, out, err = self.spawn(["lane", "--kind", "pi", "--bogus"])
         self.assertEqual((code, out), (1, ""))
