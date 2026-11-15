@@ -408,7 +408,7 @@ herd status                                              # every lane closed
 
 Kill/close what the run started (never the captain's own Chrome, sims or
 servers — compare against what was running when you began). A run is not
-done while any of it is still up.
+done while any of it is still up. Shortcut: `herd sweep` runs this sweep read-only (one JSON line, exit 4 when dirty).
 
 `herd close <lane>` as work completes: implementer when its slice landed,
 reviewer when no review is pending, frontend once committed and presented.

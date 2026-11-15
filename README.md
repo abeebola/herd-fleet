@@ -68,7 +68,7 @@ herd land  <lane>                            # merge-mode landing (a no-op note 
 herd close <lane>                            # retire the tab and worktree
 ```
 
-`spawn` is idempotent: naming a live lane of the same kind in this project re-adopts it (a kind mismatch or a foreign pane is refused, not duplicated). This is also how a fresh session resumes work, from the ledger (herd's per-project record of lanes, `.herd/ledger.json` in the project root). `watch` exits with distinct codes for agent-gone, blocked-on-a-dialog, and timeout, so a stalled lane is never silent. `send --review` routes review findings into a JSON file instead of chat prose, and `triage` splits those findings into handbacks (blocking findings sent back to the lane) versus backlog entries.
+`spawn` is idempotent: naming a live lane of the same kind in this project re-adopts it (a kind mismatch or a foreign pane is refused, not duplicated). This is also how a fresh session resumes work, from the ledger (herd's per-project record of lanes, `.herd/ledger.json` in the project root). `watch` exits with distinct codes for agent-gone, blocked-on-a-dialog, and timeout, so a stalled lane is never silent. `send --review` routes review findings into a JSON file instead of chat prose, and `triage` splits those findings into handbacks (blocking findings sent back to the lane) versus backlog entries. A run ends with `herd sweep`, a read-only machine-clean check (stray simulators/browsers, listening dev servers, open ledger lanes) that prints one JSON line and exits 4 while anything is still up.
 
 Work lands in one of three **shipping modes**, set per project with `herd set ship_mode <mode>` (default `scratch`):
 
