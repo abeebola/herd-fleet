@@ -153,6 +153,13 @@ class SpawnHiccups(HerdBase):
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(json.loads(err)["error"], "unknown arg --bogus")
 
+    def test_overlong_lane_name_dies_before_tab_create(self):
+        code, _, err = self.spawn(["x" * 33, "--kind", "pi"])
+        self.assertEqual(code, 1)
+        self.assertIn("invalid lane name", err)
+        self.assertFalse(any(c[:2] == ("tab", "create")
+                             for c in self.calls))
+
     def test_startup_timeout_cleans_up_and_retries_once(self):
         self.timeout_once = True
         code, out, err = self.spawn(["lane", "--kind", "pi", "--worktree"])

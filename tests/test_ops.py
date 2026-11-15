@@ -310,17 +310,18 @@ class OpsScopingTests(HerdBase):
         self.assertIn("--session requires a value", err)
 
     def test_scoped_name_shape(self):
-        # Concrete shape, not a self-reference: ops-<slug>-<48-bit hex>.
-        self.assertRegex(self.scoped(), r"^ops-[a-z0-9-]{1,32}-[0-9a-f]{12}$")
+        # Concrete shape, not a self-reference: ops-<slug>-<48-bit hex>,
+        # the whole name within herdr's 1-32 char agent-name limit.
+        self.assertRegex(self.scoped(), r"^ops-[a-z0-9-]{1,15}-[0-9a-f]{12}$")
         self.assertNotRegex(self.scoped(), r"--[0-9a-f]{12}$")
 
     def test_slug_truncation_strips_trailing_dash(self):
         # A cut right after a separator must not leave a double dash.
         other = os.path.join(os.path.dirname(str(self.repo)),
-                             "x" * 31 + "-tail")
+                             "x" * 14 + "-tail")
         with mock.patch.object(self.herd, "PROJECT", other):
             name = self.herd.ops_agent_name()
-        self.assertRegex(name, r"^ops-x{31}-[0-9a-f]{12}$")
+        self.assertRegex(name, r"^ops-x{14}-[0-9a-f]{12}$")
 
     def test_slug_truncated_to_bounded_length(self):
         long_base = "a" * 200
@@ -328,8 +329,25 @@ class OpsScopingTests(HerdBase):
         with mock.patch.object(self.herd, "PROJECT", other):
             name = self.herd.ops_agent_name()
         slug = name[len("ops-"):-len("-") - 12]
-        self.assertLessEqual(len(slug), 32)
-        self.assertRegex(name, r"^ops-[a-z0-9-]{1,32}-[0-9a-f]{12}$")
+        self.assertLessEqual(len(slug), 15)
+        self.assertRegex(name, r"^ops-[a-z0-9-]{1,15}-[0-9a-f]{12}$")
+
+    def test_scoped_name_fits_herdr_agent_limit(self):
+        # Regression: a long project basename (e.g. sa-einvoice-frontend)
+        # produced a 37-char scoped name herdr rejects with
+        # invalid_agent_name. The full name must match herdr's rule.
+        other = os.path.join(os.path.dirname(str(self.repo)),
+                             "sa-einvoice-frontend")
+        with mock.patch.object(self.herd, "PROJECT", other):
+            name = self.herd.ops_agent_name()
+        self.assertRegex(name, r"^[a-z][a-z0-9-_]{0,31}$")
+
+    def test_invalid_name_override_dies_before_start(self):
+        code, _, err = self.ops(["--name", "Bad_name!"])
+        self.assertEqual(code, 1)
+        self.assertIn("invalid", err)
+        self.assertFalse(any(c[:2] == ("agent", "start")
+                             for c in self.calls))
 
     def test_legacy_ops_missing_cwd_not_adopted(self):
         # Fail closed: no cwd means unknown provenance — start this
