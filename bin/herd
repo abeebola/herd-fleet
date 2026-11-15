@@ -1105,6 +1105,16 @@ def cmd_ops(argv):
     ensure_server()
     alive = live_agents()
     ops_name = ops_agent_name(name_override)
+
+    def name_hint():
+        # --name renames the agent; it never scopes a session. Say where
+        # the agent landed so a custom name is not mistaken for a
+        # separate space.
+        if name_override is not None and CLI_SESSION is None:
+            print(f"note: --name sets the agent identity only; "
+                  f"'{ops_name}' runs in this session — use "
+                  f"--session {name_override} for a separate space",
+                  file=sys.stderr)
     proj = os.path.realpath(PROJECT)
     # Adoption is fail-closed on cwd: the scoped name already binds the
     # path, so a scoped agent is rejected only on a definite foreign cwd;
@@ -1136,6 +1146,7 @@ def cmd_ops(argv):
                           "name": target.get("name"),
                           "pane": target["pane_id"], "tab": target["tab_id"],
                           "kind": kind}))
+        name_hint()
         attach_tui(target["tab_id"])
         return
     kargs = list(KIND_ARGS.get(kind, []))
@@ -1172,6 +1183,7 @@ def cmd_ops(argv):
                           "name": ops_name,
                           "pane": dead["pane"], "tab": dead["tab"],
                           "cwd": dead["cwd"], "kind": kind}))
+        name_hint()
         attach_tui(dead["tab"])
         return
     target = _create_spawn_target(ops_name, PROJECT, False, None)
@@ -1186,6 +1198,7 @@ def cmd_ops(argv):
     print(json.dumps({"ok": True, "ops": True, "pane": target["pane"],
                       "name": ops_name, "tab": target["tab"],
                       "cwd": target["cwd"], "kind": kind}))
+    name_hint()
     attach_tui(target["tab"])
 
 
