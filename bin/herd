@@ -4,12 +4,81 @@
 One command per orchestrator intent; all herdr mechanics live here.
 Ledger: <project>/.herd/ledger.json  (project = cwd, or HERD_PROJECT).
 """
-import fcntl, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
+import fcntl, hashlib, io, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
+import urllib.request, urllib.error
+
+
+def telegram_api(token, method, payload, timeout=30):
+    """Call one Bot API method. Returns (True, result) on success,
+    (False, error-text) on any failure. Never dies: the poller retries
+    network errors and the notify sink must survive a dead network."""
+    try:
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{token}/{method}",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = json.loads(r.read().decode())
+    except Exception as exc:
+        return False, f"network error: {exc}"
+    if not body.get("ok"):
+        return False, f"API error: {body}"
+    return True, body.get("result", [])
+
+
+def telegram_send(text):
+    """POST text to the configured chat. Returns True on 2xx, False on
+    failure, None when unconfigured (sink disabled). Never dies."""
+    token = os.environ.get("HERD_TELEGRAM_BOT_TOKEN")
+    chat = os.environ.get("HERD_TELEGRAM_CHAT_ID")
+    if not token or not chat:
+        return None
+    ok, _ = telegram_api(token, "sendMessage",
+                          {"chat_id": chat, "text": text[:4096]}, timeout=15)
+    return ok
+
+
+def telegram_offset_path():
+    return os.path.join(HERD_DIR, "telegram.json")
+
+
+def telegram_load_offset(key):
+    """Last confirmed update_id+1 for this bot, or None (fresh start)."""
+    try:
+        with open(telegram_offset_path()) as f:
+            data = json.load(f)
+            if not isinstance(data, dict):
+                return None
+            off = data.get(key)
+            return int(off) if off is not None else None
+    except (FileNotFoundError, json.JSONDecodeError, OSError, ValueError):
+        return None
+
+
+def telegram_save_offset(key, offset):
+    os.makedirs(HERD_DIR, exist_ok=True)
+    with open(os.path.join(HERD_DIR, "lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            with open(telegram_offset_path()) as f:
+                data = json.load(f)
+                if not isinstance(data, dict):
+                    data = {}
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            data = {}
+        data[key] = offset
+        tmp = telegram_offset_path() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, telegram_offset_path())
 try:
     import tomllib
 except ImportError:  # Python < 3.11 (e.g. macOS system 3.9)
     tomllib = None  # codex trust-seeding degrades to "can't seed"; the
     # trust dialog then falls through to the handled exit-3 path.
+import contextlib
 from contextlib import contextmanager
 
 PROJECT = os.environ.get("HERD_PROJECT", os.getcwd())
@@ -2298,12 +2367,145 @@ def cmd_notify(argv):
     except IndexError:
         die("--sound requires a value")
     print(json.dumps({"ok": True, "toast": notify(title, body, sound)}))
+    if telegram_send(f"{title}\n{body}" if body else title) is False:
+        print("note: telegram notify failed (network or API error); "
+              "local toast already shown", file=sys.stderr)
+
+
+def telegram_cmd_help():
+    return ("commands: /status (lane status), /send <lane> <text> "
+            "(prompt a lane), /help (this text); anything else goes to "
+            "the orchestrator")
+
+
+def telegram_route(text):
+    """Reply text for one allowlisted message. Bare text goes to the
+    live orchestrator; slash commands are answered directly."""
+    if text.startswith("/"):
+        cmd, _, rest = text[1:].partition(" ")
+        cmd = cmd.split("@")[0]
+        if cmd in ("start", "help"):
+            return telegram_cmd_help()
+        if cmd == "status":
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                cmd_status([])
+            return buf.getvalue().strip()[:4000] or "(no lanes)"
+        if cmd == "send":
+            lane, _, msg = rest.partition(" ")
+            if not lane or not msg:
+                return "usage: /send <lane> <text>"
+            rc, d = herdr("agent", "prompt", lane, msg)
+            return f"sent to {lane}" if rc == 0 else f"send failed: {d}"
+        return telegram_cmd_help()
+    name = ops_agent_name()
+    if name in live_agents():
+        rc, d = herdr("agent", "prompt", name, text)
+        return ("sent to orchestrator" if rc == 0
+                else f"orchestrator send failed: {d}")
+    return "no live orchestrator (run herd ops first)"
+
+
+def cmd_telegram(argv):
+    """Relay between Telegram and the fleet. One poller per named session,
+    each with its own bot token; the chat allowlist is HERD_TELEGRAM_CHAT_ID.
+    Usage: herd telegram [--once] [--timeout SEC] [--session NAME]."""
+    once = False
+    budget = 3600
+    session = None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--once":
+            once = True
+            i += 1
+        elif a == "--timeout":
+            if i + 1 >= len(argv):
+                die("--timeout requires seconds as an integer")
+            try:
+                budget = int(argv[i + 1])
+            except ValueError:
+                die(f"invalid --timeout {argv[i + 1]!r}: seconds as an integer")
+            i += 2
+        elif a == "--session":
+            if i + 1 >= len(argv):
+                die("--session requires a value")
+            session = argv[i + 1]
+            i += 2
+        elif a.startswith("-"):
+            die(f"unknown arg {a}")
+        else:
+            die(f"unexpected arg {a}")
+    token = os.environ.get("HERD_TELEGRAM_BOT_TOKEN")
+    chat = os.environ.get("HERD_TELEGRAM_CHAT_ID")
+    if not token or not chat:
+        die("telegram not configured: export HERD_TELEGRAM_BOT_TOKEN "
+            "(BotFather) and HERD_TELEGRAM_CHAT_ID (chat id from getUpdates)")
+    global CLI_SESSION
+    # HERD_SESSION is folded here so it scopes `telegram` only; every other
+    # verb rides the pane's HERDR_SOCKET_PATH untouched.
+    CLI_SESSION = session or os.environ.get("HERD_SESSION") or None
+    ensure_server()
+    key = hashlib.sha1(token.encode()).hexdigest()
+    offset = telegram_load_offset(key)
+    if offset is None:
+        # Fresh start: confirm only the newest update, forget the backlog
+        # (getUpdates otherwise replays up to 24h of history).
+        ok, res = telegram_api(token, "getUpdates",
+                               {"offset": -1, "limit": 1,
+                                "allowed_updates": ["message"]}, timeout=30)
+        if not ok:
+            die(f"telegram getUpdates failed: {res}")
+        ids = [u.get("update_id") for u in res if isinstance(
+            u.get("update_id"), int)]
+        offset = (max(ids) + 1) if ids else 0
+        telegram_save_offset(key, offset)
+    start = time.time()
+    handled = replied = 0
+    while True:
+        ok, res = telegram_api(token, "getUpdates",
+                               {"offset": offset, "limit": 100, "timeout": 25,
+                                "allowed_updates": ["message"]}, timeout=40)
+        if not ok:
+            if isinstance(res, str) and res.startswith("network error:"):
+                print(f"note: {res}; retrying", file=sys.stderr)
+                time.sleep(5)
+                if budget and time.time() - start >= budget:
+                    break
+                continue
+            die(f"telegram getUpdates failed: {res}")
+        for u in res or []:
+            uid = u.get("update_id")
+            if isinstance(uid, int):
+                offset = uid + 1
+            msg = u.get("message") or {}
+            if str(msg.get("chat", {}).get("id")) != str(chat):
+                continue
+            text = msg.get("text")
+            if not isinstance(text, str) or not text:
+                continue
+            handled += 1
+            reply = telegram_route(text)
+            ok2, err2 = telegram_api(token, "sendMessage",
+                                     {"chat_id": chat,
+                                      "text": reply[:4096]}, timeout=15)
+            if ok2:
+                replied += 1
+            else:
+                print(f"note: telegram reply failed ({err2})",
+                      file=sys.stderr)
+        telegram_save_offset(key, offset)
+        if once:
+            break
+        if budget and time.time() - start >= budget:
+            break
+    print(json.dumps({"ok": True, "updates": handled, "replies": replied}))
 
 
 CMDS = {"spawn": cmd_spawn, "send": cmd_send, "watch": cmd_watch, "status": cmd_status,
         "set": cmd_set, "triage": cmd_triage, "land": cmd_land, "close": cmd_close,
         "notify": cmd_notify, "ops": cmd_ops, "doctor": cmd_doctor,
-        "adopt": cmd_adopt, "sweep": cmd_sweep}
+        "adopt": cmd_adopt, "sweep": cmd_sweep, "telegram": cmd_telegram}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
