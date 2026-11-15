@@ -1990,6 +1990,68 @@ def cmd_adopt(argv):
           f"herd close will refuse it", file=sys.stderr)
 
 
+def cmd_sweep(_argv):
+    # Read-only teardown check: never kills, closes, or deletes anything.
+    # Exit 0 when clean, 4 (gate family) when dirty.
+    checks = []
+    strays = []
+    try:
+        p = subprocess.run(
+            ["pgrep", "-fl",
+             "Simulator.app|chrome-devtools|--remote-debugging-port"],
+            capture_output=True, text=True)
+    except FileNotFoundError:
+        checks.append({"name": "lane-processes", "ok": "unknown",
+                       "detail": "pgrep not found; skipped"})
+    else:
+        # Drop pgrep's own line (cf. the `grep -v pgrep` in the manual sweep).
+        hits = [l for l in p.stdout.splitlines()
+                if l.strip() and "pgrep" not in l]
+        strays.extend(hits)
+        checks.append({"name": "lane-processes",
+                       "ok": not hits,
+                       "detail": ("no stray lane processes" if not hits else
+                                  f"{len(hits)} stray process(es)")})
+    try:
+        p = subprocess.run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"],
+                           capture_output=True, text=True)
+    except FileNotFoundError:
+        checks.append({"name": "dev-servers", "ok": "unknown",
+                       "detail": "lsof not found; skipped"})
+    else:
+        # Skip the header plus our own stack (herdr) and macOS rapportd.
+        servers = []
+        for line in p.stdout.splitlines()[1:]:
+            if not line.strip() or "herdr" in line or "rapportd" in line:
+                continue
+            toks = line.split()
+            if len(toks) < 2:
+                servers.append(line.strip())
+                continue
+            addr = toks[-2] if toks[-1].startswith("(") else toks[-1]
+            servers.append(f"{toks[0]} {addr}")
+        strays.extend(servers)
+        checks.append({"name": "dev-servers",
+                       "ok": not servers,
+                       "detail": ("no listening dev servers" if not servers else
+                                  f"{len(servers)} listening server(s)")})
+    led = load()
+    open_lanes = sorted(lane for lane, rec in led.get("lanes", {}).items()
+                        if rec.get("state") != "closed")
+    strays.extend(f"lane {lane} state={led['lanes'][lane].get('state')}"
+                  for lane in open_lanes)
+    checks.append({"name": "ledger-lanes",
+                   "ok": not open_lanes,
+                   "detail": ("all lanes closed" if not led.get("lanes") or not open_lanes
+                              else f"{len(open_lanes)} open lane(s): "
+                              + ", ".join(open_lanes))})
+    clean = all(c["ok"] is not False for c in checks)
+    print(json.dumps({"ok": True, "clean": clean,
+                      "checks": checks, "strays": strays}))
+    if not clean:
+        sys.exit(4)
+
+
 def cmd_notify(argv):
     title = argv[0]
     body = argv[argv.index("--body") + 1] if "--body" in argv else ""
@@ -2000,7 +2062,7 @@ def cmd_notify(argv):
 CMDS = {"spawn": cmd_spawn, "send": cmd_send, "watch": cmd_watch, "status": cmd_status,
         "set": cmd_set, "triage": cmd_triage, "land": cmd_land, "close": cmd_close,
         "notify": cmd_notify, "ops": cmd_ops, "doctor": cmd_doctor,
-        "adopt": cmd_adopt}
+        "adopt": cmd_adopt, "sweep": cmd_sweep}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
