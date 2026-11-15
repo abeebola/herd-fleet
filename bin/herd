@@ -217,12 +217,15 @@ def load():
 
 
 def save(led):
+    # Owner-only: prompts and routes transit the ledger; umask must not
+    # leave it group/other-readable.
     os.makedirs(HERD_DIR, exist_ok=True)
     tmp = LEDGER + ".tmp"
     with open(tmp, "w") as f:
         json.dump(led, f, indent=1)
         f.flush()
         os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
     os.replace(tmp, LEDGER)
 
 
@@ -276,6 +279,8 @@ def save_ops_memory(name, rec):
             json.dump(mem, f, indent=1)
             f.flush()
             os.fsync(f.fileno())
+        # Owner-only like the ledger: remembered extras may carry tokens.
+        os.chmod(tmp, 0o600)
         os.replace(tmp, ops_memory_path())
 
 
@@ -865,12 +870,16 @@ def cmd_spawn(argv):
         if a == "--kind":
             kind = argv[i + 1]; i += 2
         elif a == "--cwd":
+            if i + 1 >= len(argv):
+                die("--cwd requires a value")
             cwd = argv[i + 1]; i += 2
         elif a == "--worktree":
             use_worktree = True; i += 1
         elif a == "--no-nudge":
             no_nudge = True; i += 1
         elif a == "--profile":
+            if i + 1 >= len(argv):
+                die("--profile requires a value")
             profile = argv[i + 1]; i += 2
         elif a == "--":
             extra = argv[i + 1:]; break
@@ -905,6 +914,12 @@ def cmd_spawn(argv):
     check_agent_name(lane, "lane name")
     timeout_ms = agent_start_timeout(kind, timeout_flag)
     cwd = os.path.realpath(os.path.join(PROJECT, cwd))
+    # Lane work happens in this project (or its worktrees): an absolute
+    # --cwd or `..` above the root would otherwise record and operate on a
+    # foreign tree (os.path.join drops PROJECT for absolute paths).
+    proj_root = os.path.realpath(PROJECT)
+    if cwd != proj_root and not cwd.startswith(proj_root + os.sep):
+        die(f"--cwd {cwd} is outside the project {proj_root}")
     _ensure_herd_gitignored()
     cwd_warning = None if use_worktree else _spawn_cwd_warning(cwd)
     # --profile <name>: pi lane runs with PI_CODING_AGENT_DIR=~/.pi/agent-<name>
@@ -914,6 +929,11 @@ def cmd_spawn(argv):
     if profile:
         if kind != "pi":
             die("--profile is pi-only")
+        # Profiles name a config dir, never a path: `..` or `/` would
+        # escape ~/.pi into an arbitrary PI_CODING_AGENT_DIR.
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", profile or ""):
+            die(f"invalid --profile {profile!r}: letters, digits, '-' "
+                f"and '_' only, starting with a letter or digit")
         pdir = os.path.expanduser(f"~/.pi/agent-{profile}")
         os.path.isdir(pdir) or die(f"pi profile dir {pdir} does not exist")
         env = f"PI_CODING_AGENT_DIR={pdir}"
@@ -1048,6 +1068,14 @@ def ops_skill_dir():
 # keeps a 12-hex digest of the full path (same-basename projects never
 # collide) and trims the slug so the whole name fits: 4 + 15 + 1 + 12.
 OPS_NAME_SLUG_LEN = 15
+
+
+def _ledger_arg(value, what):
+    """Ledger values bound for positional argv slots must be plain
+    words/paths: a leading dash would parse as a flag downstream."""
+    if not isinstance(value, str) or not value or value.startswith("-"):
+        die(f"ledger {what} {value!r} is not a plain value; repair the ledger")
+    return value
 
 
 def check_agent_name(name, what="agent name"):
@@ -1353,12 +1381,20 @@ def cmd_send(argv):
     while i < len(argv):
         a = argv[i]
         if a == "--file":
-            src = open(argv[i + 1]).read(); i += 2
+            if i + 1 >= len(argv):
+                die("--file requires a value")
+            try:
+                src = open(argv[i + 1]).read()
+            except OSError as exc:
+                die(f"cannot read prompt file {argv[i + 1]!r}: {exc}")
+            i += 2
         elif a == "--review":
             review = True; i += 1
         elif a == "--refocus":
             refocus = True; i += 1
         elif a == "--state":
+            if i + 1 >= len(argv):
+                die("--state requires a value")
             state = argv[i + 1]; i += 2
         else:
             src = a; i += 1
@@ -1405,6 +1441,8 @@ def cmd_send(argv):
         os.makedirs(HERD_DIR, exist_ok=True)
         with open(brief, "w", encoding="utf-8") as f:
             f.write(src)
+        # Owner-only like the ledger: briefs hold full prompt text.
+        os.chmod(brief, 0o600)
     if review:
         def bump(led):
             r = led["lanes"][lane]
@@ -1732,7 +1770,13 @@ def cmd_set(argv):
 
 def cmd_triage(argv):
     ffile = argv[0]
-    backlog = argv[argv.index("--backlog") + 1] if "--backlog" in argv else None
+    if "--backlog" in argv:
+        try:
+            backlog = argv[argv.index("--backlog") + 1]
+        except IndexError:
+            die("--backlog requires a file value")
+    else:
+        backlog = None
     promoted = set()
     if "--promote" in argv:
         try:
@@ -1742,7 +1786,13 @@ def cmd_triage(argv):
         promoted = {x for x in value.split(",") if x}
         if not promoted:
             die("--promote requires a comma-separated finding ID list")
-    findings = json.load(open(ffile))
+    try:
+        with open(ffile) as f:
+            findings = json.load(f)
+    except FileNotFoundError:
+        die(f"findings file {ffile!r} not found")
+    except (OSError, json.JSONDecodeError) as exc:
+        die(f"cannot read findings file {ffile!r}: {exc}")
     if not isinstance(findings, list) or any(not isinstance(f, dict) for f in findings):
         die("findings file is not a JSON array of objects")
     known_ids = {str(f["id"]) for f in findings if "id" in f}
@@ -1766,11 +1816,16 @@ def cmd_triage(argv):
             text = open(backlog).read()
         except FileNotFoundError:
             text = ""
+        except OSError as exc:
+            die(f"cannot read backlog file {backlog!r}: {exc}")
         if "## Bugs" not in text:
             text += "\n## Bugs\n"
         text = text.rstrip("\n") + "\n" + "\n".join(lines) + "\n"
-        with open(backlog, "w") as f:
-            f.write(text)
+        try:
+            with open(backlog, "w") as f:
+                f.write(text)
+        except OSError as exc:
+            die(f"cannot write backlog file {backlog!r}: {exc}")
     print(json.dumps({"ok": True, "handback": handback, "backlogged": len(rest),
                       "backlog_file": backlog if rest else None}))
 
@@ -1823,7 +1878,9 @@ def cmd_land(argv):
     paths = dirty_paths(PROJECT)
     if paths["untracked"] or paths["modified"]:
         die("project tree is dirty; refusing to merge into it", 4, **paths)
-    br = rec["branch"]
+    # Branch lands in a positional git slot: a ledger value starting
+    # with `-` would parse as a merge flag instead of a branch name.
+    br = _ledger_arg(rec.get("branch"), "branch")
     p = git(PROJECT, "merge", "--no-ff", "--no-edit", br)
     if p.returncode != 0:
         merging = os.path.exists(os.path.join(PROJECT, ".git", "MERGE_HEAD"))
@@ -1901,7 +1958,9 @@ def cmd_close(argv):
         rc, d = herdr("worktree", "remove", "--workspace", rec["workspace"],
                       "--force")
     elif rec.get("tab"):
-        rc, d = herdr("tab", "close", rec["tab"])
+        # Tab id is a positional herdr slot: a ledger value starting
+        # with `-` would parse as a flag instead of an id.
+        rc, d = herdr("tab", "close", _ledger_arg(rec["tab"], "tab"))
     else:
         rc, d = 0, {}
     if rc != 0:
@@ -1922,8 +1981,13 @@ def cmd_close(argv):
     # worker crash. closed_from keeps the review gate available to land.
     mutate(finish_close)
     if rec.get("git_worktree") and rec.get("cwd") and os.path.isdir(rec["cwd"]):
+        # Cwd is a positional git slot: fail closed on a ledger value a
+        # worktree remove would parse as a flag or a relative path.
+        wt = _ledger_arg(rec["cwd"], "cwd")
+        if not os.path.isabs(wt):
+            die(f"ledger cwd {wt!r} is not absolute; repair the ledger")
         p = git(rec["git_worktree"], "worktree", "remove",
-                *(["--force"] if force or integrated else []), rec["cwd"])
+                *(["--force"] if force or integrated else []), wt)
         if p.returncode != 0:
             die(f"tab closed but git worktree remove failed: "
                 f"{(p.stdout + p.stderr).strip()}")
@@ -2094,9 +2158,17 @@ def cmd_sweep(_argv):
 
 
 def cmd_notify(argv):
+    if not argv:
+        die("usage: herd notify <title> [--body <text>] [--sound <name>]")
     title = argv[0]
-    body = argv[argv.index("--body") + 1] if "--body" in argv else ""
-    sound = argv[argv.index("--sound") + 1] if "--sound" in argv else "done"
+    try:
+        body = argv[argv.index("--body") + 1] if "--body" in argv else ""
+    except IndexError:
+        die("--body requires a value")
+    try:
+        sound = argv[argv.index("--sound") + 1] if "--sound" in argv else "done"
+    except IndexError:
+        die("--sound requires a value")
     print(json.dumps({"ok": True, "toast": notify(title, body, sound)}))
 
 
