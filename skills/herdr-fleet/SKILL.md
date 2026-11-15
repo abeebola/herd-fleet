@@ -19,6 +19,8 @@ Preflight once per session:
 - `herdr integration status --outdated-only` — update anything listed
   (backends that report their own state — muse, pi — need no integration;
   screen-read backends do).
+- `herd doctor` — herd-side preflight (server, backend CLIs, skill, keys);
+  fix anything not `ready` before spawning.
 - **Find the project first.** If the cwd holds no `.herd/` and no spec and
   the brief carries no absolute path, locate the project, then
   `export HERD_PROJECT=<abs>` and run every `herd` command from there.
