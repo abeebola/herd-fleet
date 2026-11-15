@@ -74,6 +74,22 @@ class OpsTests(HerdBase):
         # The tab carries the scoped name so projects stay recognizable.
         self.assertIn(self.herd.ops_agent_name(), self.tab_call())
 
+    def test_name_without_session_hints_at_session_scope(self):
+        code, out, err = self.ops(["--name", "custom"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["name"], "custom")
+        self.assertIn("--name sets the agent identity only", err)
+        self.assertIn("--session custom", err)
+
+    def test_name_hint_absent_without_name_or_with_session(self):
+        code, _, err = self.ops([])
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("agent identity only", err)
+        code, _, err = self.ops(["--name", "custom",
+                                 "--session", "blue"])
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("agent identity only", err)
+
     def test_ops_muse_model_and_effort_overrides_replace_defaults(self):
         code, out, err = self.ops(
             ["--model", "muse-spark-1.2", "--reasoning-effort", "low"])
