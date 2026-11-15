@@ -170,6 +170,7 @@ lane is adopted (also the resume path). Each lane gets its own tab;
 ```text
 herd ops [--kind <muse|pi>] [--model provider/id] [--session NAME] [--name CUSTOM]   # start/adopt this project's orchestrator pane (skill preloaded)
 herd spawn <lane> --kind <muse|claude|codex|pi> [--model provider/id] [--worktree] [--cwd DIR] [--profile NAME] [--no-nudge] [-- extra-args]
+herd adopt <lane> [--pane ID] [--kind <kind>]  # record a live agent (e.g. a manually started long-timeout lane) so send/watch work; close refuses its tab
 herd send  <lane> --file prompt.md [--state implementing]   # or inline text / stdin
 herd watch <lane> [--text] --timeout 1200                 # implementing lane
 herd watch --any <lane> <lane> ... [--text] --timeout 600  # first lane wins; reviews ~600s
