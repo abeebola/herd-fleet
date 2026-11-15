@@ -51,6 +51,10 @@ Say hello, ask a question, or hand over a spec with "orchestrate this". Question
 
 `herd ops` takes `--kind` for the orchestrator pane: use `muse` or `pi`, the two doctrine-backed kinds. Other herdr kinds are accepted but start without the doctrine preloaded. `--model` works for `muse`/`pi`; `--reasoning-effort` works for `muse`.
 
+### Phone as a second terminal
+
+Your phone can be a second shell on the same daemon: Termius or Blink over SSH, driving the same tabs — not a mirror of the desktop window. Enable Remote Login on the Mac, SSH in over your LAN, `cd` to the project (or export `HERD_PROJECT`), confirm `herd doctor`, and attach with plain `herdr` (`herdr --session NAME` when the desktop uses a named session). Full setup, env, and limits are in [docs/phone-terminal.md](docs/phone-terminal.md).
+
 ## How it works
 
 The simplified view has four seats: **you (the captain)** talk to one **orchestrator** (the `ops` tab), which hands whole specs to **owner lanes**, which split work across **peer lanes** as needed. The orchestrator never implements anything itself, and lanes do all product work. A lane that needs help spawns its own sub-lanes, which are ordinary tabs namespaced under it.
@@ -98,7 +102,7 @@ Details, model defaults, and how to verify a new provider are in [docs/providers
 - `bootstrap.sh` — idempotent per-machine setup (backend, herdr, `herd` link, doctrine).
 - `bin/herd` — the lane CLI: spawn, send, watch, triage, land, close, plus `ops` and `status`. Vendored from herdr-orchestrate (MIT); the local changes are the verified `muse` roster entry (plus the neutral `pi` default), `muse` per-role model defaults, trust/approval flags, per-project orchestrator identity, and `--session` routing. `grep -n HERD-FLEET bin/herd` lists every local region.
 - `skills/herdr-fleet/SKILL.md` — the orchestrator doctrine the `ops` tab operates under.
-- `docs/` — provider roster and roadmap, muse lane flags, and the improvement backlog with re-syncing notes.
+- `docs/` — provider roster and roadmap, muse lane flags, phone-as-second-terminal SSH access, and the improvement backlog with re-syncing notes.
 - `tests/` — the `herd` test suite plus bootstrap regression checks.
 
 ## Development and testing
