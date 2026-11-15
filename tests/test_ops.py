@@ -556,6 +556,118 @@ class OpsSessionRoutingTests(HerdBase):
         self.assertEqual(sub.Popen.call_args[0][0], ["herdr", "server"])
 
 
+class OpsRestartRecoveryTests(HerdBase):
+    """Post-restart reclaim must reuse the original launch flags, not
+    silently downgrade to defaults (issue #6)."""
+
+    def setUp(self):
+        super().setUp()
+        sentinel = object()
+        saved = os.environ.pop("HERD_SESSION", sentinel)
+        if saved is not sentinel:
+            self.addCleanup(os.environ.__setitem__, "HERD_SESSION", saved)
+        self.tabs = []
+        self.panes = []
+        self.agents = {}
+        self.starts = []
+        self.tab_count = 0
+        self.real_live_agents = self.herd.live_agents
+
+        def fake_herdr(*args):
+            if args[:2] == ("agent", "list"):
+                return 0, {"result": {
+                    "agents": list(self.agents.values())}}
+            if args[:2] == ("tab", "list"):
+                return 0, {"result": {"tabs": self.tabs}}
+            if args[:2] == ("pane", "list"):
+                return 0, {"result": {"panes": self.panes}}
+            if args[:2] == ("tab", "create"):
+                self.tab_count += 1
+                label = args[args.index("--label") + 1]
+                tab = f"t{self.tab_count}"
+                pane = f"p{self.tab_count}"
+                self.tabs.append({"tab_id": tab, "label": label,
+                                  "number": self.tab_count})
+                self.panes.append({"pane_id": pane, "tab_id": tab,
+                                   "cwd": self.herd.PROJECT})
+                return 0, {"result": {"root_pane": {"pane_id": pane},
+                                      "tab": {"tab_id": tab}}}
+            if args[:2] == ("agent", "start"):
+                self.starts.append(args)
+                return 0, {}
+            return 0, {}
+
+        for name, replacement in [
+            ("herdr", fake_herdr),
+            ("live_agents", lambda: {
+                a.get("name"): a for a in self.agents.values()}),
+            ("pretrust", lambda *_: None),
+        ]:
+            patcher = mock.patch.object(self.herd, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def ops(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            try:
+                self.herd.cmd_ops(argv)
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def restart(self):
+        """Simulate a machine restart: agent processes die, tab layout
+        persists."""
+        self.agents = {}
+
+    def start_call(self):
+        return self.starts[-1]
+
+    def test_reclaim_reuses_recorded_model_effort_and_extras(self):
+        code, out, err = self.ops(
+            ["--name", "custom", "--model", "muse-wonder-1.0",
+             "--reasoning-effort", "low", "--", "--my-flag", "v"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--model") + 1],
+                         "muse-wonder-1.0")
+        self.restart()
+        code, out, err = self.ops(["--name", "custom"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--model") + 1],
+                         "muse-wonder-1.0")
+        self.assertEqual(call[call.index("--reasoning-effort") + 1],
+                         "low")
+        self.assertEqual(call[call.index("--contributor-mode") + 1],
+                         "on")
+        self.assertIn("--my-flag", call)
+        self.assertEqual(call[call.index("--my-flag") + 1], "v")
+
+    def test_current_argv_overrides_recorded_config(self):
+        code, _, err = self.ops(
+            ["--name", "custom", "--model", "muse-wonder-1.0"])
+        self.assertEqual(code, 0, err)
+        self.restart()
+        code, _, err = self.ops(
+            ["--name", "custom", "--model", "muse-spark-1.3-contributor",
+             "--", "--fresh", "1"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--model") + 1],
+                         "muse-spark-1.3-contributor")
+        self.assertNotIn("--contributor-mode", call)
+        self.assertIn("--fresh", call)
+
+    def test_live_agents_ignores_kindless_stale_records(self):
+        self.agents["ghost"] = {"name": "ghost", "pane_id": "p9",
+                                "tab_id": "t9", "cwd": self.herd.PROJECT}
+        self.assertNotIn("ghost", self.real_live_agents())
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()
