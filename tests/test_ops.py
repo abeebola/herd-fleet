@@ -60,12 +60,12 @@ class OpsTests(HerdBase):
         # Per-project identity: the agent is named for this project, not
         # the global "ops" (two same-basename projects must not collide).
         self.assertEqual(call[2], self.herd.ops_agent_name())
-        # Orchestrator default: wonder on the contributor tier (contributor
-        # mode is passed explicitly, not left to the saved setting), high.
+        # Orchestrator default: spark contributor, high effort. An explicit
+        # Wonder route pins contributor mode; the Spark default needs no flag.
         self.assertEqual(call.count("--model"), 1)
-        self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
-        self.assertEqual(call.count("--contributor-mode"), 1)
-        self.assertEqual(call[call.index("--contributor-mode") + 1], "on")
+        self.assertEqual(call[call.index("--model") + 1],
+                         "muse-spark-1.3-contributor")
+        self.assertNotIn("--contributor-mode", call)
         self.assertEqual(call.count("--reasoning-effort"), 1)
         self.assertEqual(call[call.index("--reasoning-effort") + 1], "high")
         prompt = call[-1]

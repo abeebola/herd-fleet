@@ -9,7 +9,7 @@ providers stay independent of that choice.
 
 | Route | Status | Notes |
 |---|---|---|
-| `muse` (herdr kind `muse`) | **verified** | Live round-trip proven: spawn in pane, `herdr agent list` reports kind + state, `blocked` detected on muse's trust dialog. Flags: `--trust-workspace --disable-approval --disable-sandbox --reasoning-effort high`. Models: orchestrator and reviewer lanes default to `muse-wonder-1.0` with `--contributor-mode on`; implementing lanes (`impl-*`/`frontend*`/`fix-*`) default to `muse-spark-1.3-contributor`; both overridable via `--model` (see `docs/muse-lanes.md`). |
+| `muse` (herdr kind `muse`) | **verified** | Live round-trip proven: spawn in pane, `herdr agent list` reports kind + state, `blocked` detected on muse's trust dialog. Flags: `--trust-workspace --disable-approval --disable-sandbox --reasoning-effort high`. Models: every muse lane and the orchestrator default to `muse-spark-1.3-contributor`; overridable via `--model` (an explicit `muse-wonder-1.0` still pins `--contributor-mode on`; see `docs/muse-lanes.md`). |
 | `claude` / `codex` / `pi` | inherited, unverified here | `KIND_ARGS` entries vendored from herdr-orchestrate; herdr detects all three. Needs one live spawn + watch round-trip on this fleet before load-bearing use. |
 | DeepSeek | **verified** (2026-10-08) | Via pi (built-in `deepseek` provider): `DEEPSEEK_API_KEY` env var, models `deepseek-flash` / `deepseek-v4-pro`. Live round-trip proven: `herdr agent start --kind pi` + prompt + settled `idle` wait + reply read from scrollback. Spawn form below. |
 | GLM | roadmap | Lead: pi's catalog lists `zai` / `zai-coding-cn` providers (likely the GLM route). Needs its own key + live round-trip. |

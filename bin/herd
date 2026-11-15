@@ -18,6 +18,10 @@ LEDGER = os.path.join(HERD_DIR, "ledger.json")
 WORKTREES = os.path.expanduser("~/.herdr/worktrees")
 WORKSPACE = os.environ.get("HERD_WORKSPACE")  # optional herdr workspace for new lanes
 SEVERITIES = {"disastrous", "architectural", "blocking", "major", "minor", "nit"}
+# herdr waits 30s for agent readiness by default (max 300000ms). Cold starts
+# routinely exceed that (muse + skill load, codex TUI >30s), so herd asks for
+# 180s on every start, all kinds. Env override must stay within herdr's max.
+AGENT_START_TIMEOUT_MS = str(min(300000, int(os.environ.get("HERD_AGENT_START_TIMEOUT_MS", "180000"))))
 HANDBACK_SEVS = {"disastrous", "architectural", "blocking"}
 LANDABLE = {"reviewed", "done", "user-review"}
 
@@ -46,25 +50,20 @@ KIND_ARGS = {
     "pi": ["--approve", "--tui-mode", "regular"],
 }
 
-# HERD-FLEET: muse model defaults. The orchestrator and reviewer lanes run
-# Wonder on the contributor tier: the model id stays muse-wonder-1.0 and
-# contributor mode is passed explicitly (--contributor-mode on), because the
-# saved contributor_mode_enabled setting cannot be relied on. Implementing
-# lanes (impl-*/frontend*/fix-* names, including fix rounds) run the Spark
-# contributor model; every other lane defaults to Wonder. An explicit
-# spawn/ops --model always replaces the default route wholesale.
+# HERD-FLEET: muse model defaults. Every muse lane and the orchestrator
+# default to the Spark contributor model. An explicit Wonder route still
+# pins contributor mode explicitly (--contributor-mode on), because plain
+# Wonder follows the saved contributor_mode_enabled setting instead of the
+# fleet default. An explicit spawn/ops --model always replaces the default
+# route wholesale.
 MUSE_WONDER_MODEL = "muse-wonder-1.0"
 MUSE_IMPL_MODEL = "muse-spark-1.3-contributor"
-MUSE_IMPL_LANE_PREFIXES = ("impl-", "frontend", "fix-")
+MUSE_DEFAULT_MODEL = MUSE_IMPL_MODEL
 
 
 def muse_lane_model(lane):
-    """Default muse model for a lane name: Spark contributor for lanes
-    that write code (owners, peers, frontend, fix rounds), Wonder for
-    reviewers, scouts, and any other lane."""
-    if lane.startswith(MUSE_IMPL_LANE_PREFIXES):
-        return MUSE_IMPL_MODEL
-    return MUSE_WONDER_MODEL
+    """Default muse model for a lane: Spark contributor for every lane."""
+    return MUSE_DEFAULT_MODEL
 
 
 def _with_flag(args, flag, value):
@@ -889,7 +888,8 @@ def cmd_spawn(argv):
             # dialog path already handles that — never abort the spawn for it
             print(f"pretrust skipped for {kind}: {exc}", file=sys.stderr)
         args = ["agent", "start", lane, "--kind", kind,
-                "--pane", target["pane"]]
+                "--pane", target["pane"],
+                "--timeout", AGENT_START_TIMEOUT_MS]
         if kargs:
             args += ["--", *kargs]
         for _ in range(10):  # fresh tab's shell may not be at its prompt yet
@@ -1024,7 +1024,8 @@ def _start_agent(name, kind, pane, kargs):
     """Start an agent, riding out transient pane-busy races. Returns
     (rc, data); the caller decides cleanup (fresh tabs are removed on
     failure, reclaimed ones are left alone)."""
-    args = ["agent", "start", name, "--kind", kind, "--pane", pane]
+    args = ["agent", "start", name, "--kind", kind, "--pane", pane,
+            "--timeout", AGENT_START_TIMEOUT_MS]
     if kargs:
         args += ["--", *kargs]
     for _ in range(10):
@@ -1139,11 +1140,11 @@ def cmd_ops(argv):
         return
     kargs = list(KIND_ARGS.get(kind, []))
     if kind == "muse":
-        # Orchestrator default: Wonder on the contributor tier at high
-        # effort (KIND_ARGS bakes the effort). An explicit --model replaces
-        # the default; the contributor pin follows the Wonder model itself,
-        # so an explicit Wonder route gets it too.
-        ops_model = model if model is not None else MUSE_WONDER_MODEL
+        # Orchestrator default: Spark contributor at high effort (KIND_ARGS
+        # bakes the effort). An explicit --model replaces the default; the
+        # contributor pin follows the Wonder model itself, so an explicit
+        # Wonder route gets it too.
+        ops_model = model if model is not None else MUSE_DEFAULT_MODEL
         kargs = _with_flag(kargs, "--model", ops_model)
         if effort is not None:
             kargs = _with_flag(kargs, "--reasoning-effort", effort)
