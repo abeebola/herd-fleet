@@ -117,20 +117,23 @@ class SpawnHiccups(HerdBase):
         self.assertEqual(call[call.index("--model") + 1],
                          "muse-spark-1.3-contributor")
 
-    def test_muse_review_lane_defaults_to_wonder_contributor_tier(self):
+    def test_muse_review_lane_defaults_to_spark_contributor(self):
         code, out, err = self.spawn(["review-a", "--kind", "muse"])
         self.assertEqual(code, 0, err)
         call = self.start_call()
         self.assertEqual(call.count("--model"), 1)
-        self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
-        self.assertEqual(call[call.index("--contributor-mode") + 1], "on")
-        self.assertEqual(json.loads(out)["model"], "muse-wonder-1.0")
+        self.assertEqual(call[call.index("--model") + 1],
+                         "muse-spark-1.3-contributor")
+        self.assertNotIn("--contributor-mode", call)
+        self.assertEqual(json.loads(out)["model"],
+                         "muse-spark-1.3-contributor")
 
-    def test_muse_non_impl_lane_defaults_to_wonder_not_spark(self):
+    def test_muse_non_impl_lane_defaults_to_spark(self):
         code, out, err = self.spawn(["scout-a", "--kind", "muse"])
         self.assertEqual(code, 0, err)
         call = self.start_call()
-        self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
+        self.assertEqual(call[call.index("--model") + 1],
+                         "muse-spark-1.3-contributor")
 
     def test_muse_model_and_effort_overrides_replace_defaults(self):
         code, out, err = self.spawn(
@@ -142,6 +145,7 @@ class SpawnHiccups(HerdBase):
         self.assertEqual(call[call.index("--model") + 1], "muse-wonder-1.0")
         self.assertEqual(call.count("--reasoning-effort"), 1)
         self.assertEqual(call[call.index("--reasoning-effort") + 1], "low")
+        self.assertEqual(call[call.index("--contributor-mode") + 1], "on")
         self.assertEqual(json.loads(out)["model"], "muse-wonder-1.0")
 
     def test_truly_unknown_flag_still_fails(self):
