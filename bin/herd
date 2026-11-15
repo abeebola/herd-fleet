@@ -219,7 +219,42 @@ def mutate(fn):
 
 def live_agents():
     _, d = herdr("agent", "list")
-    return {a.get("name"): a for a in d.get("result", {}).get("agents", []) if a.get("name")}
+    # Records without a kind are stale residue (seen live: a name with no
+    # agent and agent_status unknown after a restart). They are not live
+    # agents: adopting one dies on kind mismatch, and their tabs must stay
+    # reclaimable.
+    return {a.get("name"): a for a in d.get("result", {}).get("agents", [])
+            if a.get("name") and a.get("agent")}
+
+
+def ops_memory_path():
+    return os.path.join(HERD_DIR, "ops.json")
+
+
+def load_ops_memory():
+    """Last effective launch config per ops name. Never the ledger: ops
+    has no lane entry. Missing or corrupt memory means defaults, never a
+    refused start."""
+    try:
+        with open(ops_memory_path()) as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+
+
+def save_ops_memory(name, rec):
+    os.makedirs(HERD_DIR, exist_ok=True)
+    with open(os.path.join(HERD_DIR, "lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        mem = load_ops_memory()
+        mem[name] = rec
+        tmp = ops_memory_path() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(mem, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, ops_memory_path())
 
 
 SERVER_BOOT_TIMEOUT = 15  # seconds to wait for a booted server to answer
@@ -1082,6 +1117,7 @@ def cmd_ops(argv):
     kind, model, extra = "muse", None, None
     effort = None
     session, name_override = None, None
+    saw_ddash = False
     # Pre-scan --kind (up to --) so the --model/--reasoning-effort gates
     # judge the final kind, not the default, whatever the arg order.
     for j, arg in enumerate(argv):
@@ -1094,6 +1130,7 @@ def cmd_ops(argv):
         a = argv[i]
         if a == "--":
             extra = argv[i + 1:]
+            saw_ddash = True
             break
         if a == "--kind":
             if i + 1 >= len(argv):
@@ -1137,6 +1174,27 @@ def cmd_ops(argv):
     alive = live_agents()
     ops_name = ops_agent_name(name_override)
     check_agent_name(ops_name, "--name" if name_override else "ops name")
+    # Launch memory: a restart must not silently downgrade the flags the
+    # original invocation had. The last effective launch is remembered per
+    # ops name; current argv always wins outright. The project default
+    # (ledger muse_model) outranks remembered history, so memory fills only
+    # the model gap when no project default exists; effort and extras have
+    # no ledger level, so memory fills those gaps outright. A record from
+    # another kind never applies (native extras are kind-specific).
+    recorded = load_ops_memory().get(ops_name, {})
+    if recorded.get("kind") == kind:
+        if model is None and (kind != "muse"
+                              or not load().get("muse_model")):
+            model = recorded.get("model")
+        if effort is None:
+            effort = recorded.get("effort")
+        if not saw_ddash:
+            extra = list(recorded.get("extra") or [])
+    launch_rec = {"kind": kind, "model": model, "effort": effort,
+                  "extra": list(extra)}
+
+    def remember_launch():
+        save_ops_memory(ops_name, launch_rec)
 
     def name_hint():
         # --name renames the agent; it never scopes a session. Say where
@@ -1178,6 +1236,7 @@ def cmd_ops(argv):
                           "name": target.get("name"),
                           "pane": target["pane_id"], "tab": target["tab_id"],
                           "kind": kind}))
+        remember_launch()
         name_hint()
         attach_tui(target["tab_id"])
         return
@@ -1222,6 +1281,7 @@ def cmd_ops(argv):
         if model_req:
             out["model_verified"] = verify_model_banner(ops_name, model_req)
         print(json.dumps(out))
+        remember_launch()
         name_hint()
         attach_tui(dead["tab"])
         return
@@ -1240,6 +1300,7 @@ def cmd_ops(argv):
     if model_req:
         out["model_verified"] = verify_model_banner(ops_name, model_req)
     print(json.dumps(out))
+    remember_launch()
     name_hint()
     attach_tui(target["tab"])
 
