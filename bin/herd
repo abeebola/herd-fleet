@@ -1577,6 +1577,26 @@ def cmd_status(_argv):
                     f"{liveness:5} {agent_st:8} task: {rec.get('task','-')}")
     print(f"ship_mode: {led.get('ship_mode', 'scratch')}")
     print("\n".join(rows) if rows else "no lanes")
+    # Strays: live agents the ledger does not know. The project's own
+    # orchestrator tab is not a lane; everything else is adopt-or-close.
+    proj = os.path.realpath(PROJECT)
+    stray_rows = []
+    for name in sorted(alive):
+        if name in led["lanes"]:
+            continue
+        a = alive[name]
+        if name == ops_agent_name():
+            continue
+        if name == "ops":
+            acwd = a.get("cwd")
+            if acwd and os.path.realpath(acwd) == proj:
+                continue
+        stray_rows.append(
+            f"{name:16} {(a.get('agent') or '?'):7} "
+            f"{(a.get('agent_status') or '-'):8} pane: {a.get('pane_id', '-')}")
+    if stray_rows:
+        print("strays (herd adopt <name> to record; close the tab by hand):")
+        print("\n".join(stray_rows))
 
 
 def cmd_set(argv):
