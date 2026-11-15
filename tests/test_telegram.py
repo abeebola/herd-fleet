@@ -2,6 +2,7 @@
 """herd telegram: notify sink and 2-way poller. All network I/O is faked;
 no test touches api.telegram.org."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -39,6 +40,12 @@ class TelegramTests(HerdBase):
         self.posts = []
         self.get_updates_calls = []
         self.updates = []
+        self.fail_peeks = 0
+        self.get_updates_api_error = False
+        # Seed a known offset so tests exercise advance, not fresh start
+        # (fresh start has its own test below).
+        self.key = hashlib.sha1(b"test-token").hexdigest()
+        self.herd.telegram_save_offset(self.key, 7)
 
         def fake_herdr(*args):
             if args[:2] == ("agent", "list"):
@@ -56,10 +63,25 @@ class TelegramTests(HerdBase):
                 return FakeResp({"ok": True, "result": {}})
             if url.endswith("/getUpdates"):
                 self.get_updates_calls.append(payload)
-                if self.updates:
-                    return FakeResp({"ok": True,
-                                     "result": [self.updates.pop(0)]})
-                return FakeResp({"ok": True, "result": []})
+                if self.get_updates_api_error:
+                    return FakeResp({"ok": False, "error_code": 401,
+                                     "description": "Unauthorized"})
+                if payload.get("offset") == -1:
+                    if self.fail_peeks > 0:
+                        self.fail_peeks -= 1
+                        raise OSError("down")
+                    # Fresh-start peek: the newest update only.
+                    cand = [u for u in self.updates
+                            if isinstance(u.get("update_id"), int)]
+                    if not cand:
+                        return FakeResp({"ok": True, "result": []})
+                    newest = max(cand, key=lambda u: u["update_id"])
+                    return FakeResp({"ok": True, "result": [newest]})
+                off = payload.get("offset", 0)
+                return FakeResp({"ok": True, "result": [
+                    u for u in self.updates
+                    if isinstance(u.get("update_id"), int)
+                    and u["update_id"] >= off]})
             raise AssertionError(f"unexpected telegram URL {url}")
 
         for name, replacement in [
@@ -134,9 +156,7 @@ class TelegramTests(HerdBase):
         self.assertIn("BotFather", err)
 
     def test_telegram_help(self):
-        # Two copies: --once peeks (skip-ahead) then polls again.
-        self.updates = [update(7, int(self.CHAT), "/help"),
-                        update(7, int(self.CHAT), "/help")]
+        self.updates = [update(7, int(self.CHAT), "/help")]
         with self.with_env():
             code, out, err = self.run_verb(["--once"])
         self.assertEqual(code, 0, err)
@@ -147,16 +167,14 @@ class TelegramTests(HerdBase):
     def test_telegram_status(self):
         self.agents["w1"] = {"name": "w1", "agent": "muse",
                              "agent_status": "working"}
-        self.updates = [update(7, int(self.CHAT), "/status"),
-                        update(7, int(self.CHAT), "/status")]
+        self.updates = [update(7, int(self.CHAT), "/status")]
         with self.with_env():
             code, out, err = self.run_verb(["--once"])
         self.assertEqual(code, 0, err)
         self.assertIn("ship_mode", self.sends_to(self.CHAT)[0]["text"])
 
     def test_telegram_send_routes_to_lane(self):
-        self.updates = [update(7, int(self.CHAT), "/send laneX go now"),
-                        update(7, int(self.CHAT), "/send laneX go now")]
+        self.updates = [update(7, int(self.CHAT), "/send laneX go now")]
         with self.with_env():
             code, out, err = self.run_verb(["--once"])
         self.assertEqual(code, 0, err)
@@ -177,8 +195,7 @@ class TelegramTests(HerdBase):
     def test_telegram_bare_text_goes_to_ops(self):
         name = self.herd.ops_agent_name()
         self.agents[name] = {"name": name, "agent": "muse"}
-        self.updates = [update(7, int(self.CHAT), "hello orchestrator"),
-                        update(7, int(self.CHAT), "hello orchestrator")]
+        self.updates = [update(7, int(self.CHAT), "hello orchestrator")]
         with self.with_env():
             code, out, err = self.run_verb(["--once"])
         self.assertEqual(code, 0, err)
@@ -187,8 +204,7 @@ class TelegramTests(HerdBase):
                       self.sends_to(self.CHAT)[0]["text"])
 
     def test_telegram_bare_text_without_ops(self):
-        self.updates = [update(7, int(self.CHAT), "hello?"),
-                        update(7, int(self.CHAT), "hello?")]
+        self.updates = [update(7, int(self.CHAT), "hello?")]
         with self.with_env():
             code, out, err = self.run_verb(["--once"])
         self.assertEqual(code, 0, err)
@@ -196,30 +212,87 @@ class TelegramTests(HerdBase):
                       self.sends_to(self.CHAT)[0]["text"])
 
     def test_telegram_unknown_command_gets_help(self):
-        self.updates = [update(7, int(self.CHAT), "/frobnicate x"),
-                        update(7, int(self.CHAT), "/frobnicate x")]
+        self.updates = [update(7, int(self.CHAT), "/frobnicate x")]
         with self.with_env():
             code, out, err = self.run_verb(["--once"])
         self.assertEqual(code, 0, err)
         self.assertIn("/status", self.sends_to(self.CHAT)[0]["text"])
 
     def test_telegram_offset_persists_across_runs(self):
-        # Two copies each: --once peeks (skip-ahead) then polls again.
-        self.updates = [update(41, int(self.CHAT), "/help"),
-                        update(41, int(self.CHAT), "/help")]
+        self.updates = [update(7, int(self.CHAT), "/help")]
         with self.with_env():
             code, out1, err = self.run_verb(["--once"])
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out1)["replies"], 1)
-        self.updates = [update(42, int(self.CHAT), "/help"),
-                        update(42, int(self.CHAT), "/help")]
+        self.updates = [update(8, int(self.CHAT), "/help")]
         with self.with_env():
             code, out2, err = self.run_verb(["--once"])
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out2)["replies"], 1)
+        # The second run polled from the first run's saved offset, and the
+        # first run's update was not replayed.
         offsets = [c["offset"] for c in self.get_updates_calls
                    if "offset" in c]
-        self.assertIn(42, offsets)
+        self.assertIn(8, offsets)
+        self.assertEqual(self.herd.telegram_load_offset(self.key), 9)
+        mode = os.stat(self.herd.telegram_offset_path()).st_mode & 0o777
+        self.assertEqual(mode, 0o600)
+
+    def test_telegram_fresh_start_confirms_newest_without_routing(self):
+        os.remove(self.herd.telegram_offset_path())
+        self.updates = [update(9, int(self.CHAT), "/help")]
+        with self.with_env():
+            code, out, err = self.run_verb(["--once"])
+        self.assertEqual(code, 0, err)
+        # The peeked newest update is confirmed, never routed.
+        result = json.loads(out)
+        self.assertEqual((result["updates"], result["replies"]), (0, 0))
+        peeks = [c for c in self.get_updates_calls if c.get("offset") == -1]
+        self.assertEqual(len(peeks), 1)
+        self.assertEqual(self.herd.telegram_load_offset(self.key), 10)
+        # The next command after the drop is routed normally.
+        self.updates = [update(10, int(self.CHAT), "/help")]
+        with self.with_env():
+            code, out, err = self.run_verb(["--once"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["replies"], 1)
+
+    def test_telegram_peek_retries_network_error(self):
+        os.remove(self.herd.telegram_offset_path())
+        self.fail_peeks = 1
+        self.updates = [update(9, int(self.CHAT), "/help"),
+                        update(10, int(self.CHAT), "/help")]
+        with self.with_env(), mock.patch("time.sleep") as asleep:
+            code, out, err = self.run_verb(["--once"])
+        self.assertEqual(code, 0, err)
+        peeks = [c for c in self.get_updates_calls if c.get("offset") == -1]
+        self.assertEqual(len(peeks), 2)
+        asleep.assert_called_once_with(5)
+        self.assertIn("retrying", err)
+        self.assertEqual(self.herd.telegram_load_offset(self.key), 11)
+
+    def test_telegram_peek_api_error_dies(self):
+        os.remove(self.herd.telegram_offset_path())
+        self.get_updates_api_error = True
+        with self.with_env():
+            code, _, err = self.run_verb(["--once"])
+        self.assertEqual(code, 1)
+        self.assertIn("telegram getUpdates failed", err)
+
+    def test_telegram_negative_timeout_dies(self):
+        with self.with_env():
+            code, _, err = self.run_verb(["--timeout", "-5"])
+        self.assertEqual(code, 1)
+        self.assertIn("--timeout", err)
+
+    def test_telegram_offset_save_failure_dies(self):
+        self.updates = [update(7, int(self.CHAT), "/help")]
+        with self.with_env(), \
+                mock.patch.object(self.herd, "telegram_save_offset",
+                                  side_effect=OSError("disk full")):
+            code, _, err = self.run_verb(["--once"])
+        self.assertEqual(code, 1)
+        self.assertIn("offset save failed", err)
 
 
 if __name__ == "__main__":

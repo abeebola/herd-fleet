@@ -6,16 +6,6 @@ If you have used a task queue that hides its workers, this is the opposite: ever
 
 The stack is [herdr](https://herdr.dev) (a terminal workspace manager, one Rust binary) plus a small lane CLI (`bin/herd`) and an orchestrator doctrine (a skill). The lane plumbing is adapted from [herdr-orchestrate](https://github.com/alexhooi/herdr-orchestrate) (MIT, see [UPSTREAM-LICENSE](/Users/abeebola/Repos/kodeblox/herd-fleet/UPSTREAM-LICENSE)).
 
-## Contents
-
-- [Install](#install)
-- [Your first orchestrator](#your-first-orchestrator)
-  - [Projects and sessions (reference)](#projects-and-sessions-reference)
-- [How it works](#how-it-works)
-- [Providers](#providers)
-- [Project layout](#project-layout)
-- [Development and testing](#development-and-testing)
-
 ## Install
 
 One command per machine:

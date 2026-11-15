@@ -4,8 +4,8 @@
 One command per orchestrator intent; all herdr mechanics live here.
 Ledger: <project>/.herd/ledger.json  (project = cwd, or HERD_PROJECT).
 """
-import fcntl, hashlib, io, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
-import urllib.request, urllib.error
+import contextlib, fcntl, hashlib, io, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
+import urllib.request
 
 
 def telegram_api(token, method, payload, timeout=30):
@@ -72,13 +72,13 @@ def telegram_save_offset(key, offset):
             json.dump(data, f, indent=1)
             f.flush()
             os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
         os.replace(tmp, telegram_offset_path())
 try:
     import tomllib
 except ImportError:  # Python < 3.11 (e.g. macOS system 3.9)
     tomllib = None  # codex trust-seeding degrades to "can't seed"; the
     # trust dialog then falls through to the handled exit-3 path.
-import contextlib
 from contextlib import contextmanager
 
 PROJECT = os.environ.get("HERD_PROJECT", os.getcwd())
@@ -2426,6 +2426,9 @@ def cmd_telegram(argv):
                 budget = int(argv[i + 1])
             except ValueError:
                 die(f"invalid --timeout {argv[i + 1]!r}: seconds as an integer")
+            if budget < 0:
+                die(f"invalid --timeout {budget}: must be 0 or greater "
+                    "(0 runs until interrupted)")
             i += 2
         elif a == "--session":
             if i + 1 >= len(argv):
@@ -2448,19 +2451,32 @@ def cmd_telegram(argv):
     ensure_server()
     key = hashlib.sha1(token.encode()).hexdigest()
     offset = telegram_load_offset(key)
+    start = time.time()
     if offset is None:
         # Fresh start: confirm only the newest update, forget the backlog
-        # (getUpdates otherwise replays up to 24h of history).
-        ok, res = telegram_api(token, "getUpdates",
-                               {"offset": -1, "limit": 1,
-                                "allowed_updates": ["message"]}, timeout=30)
-        if not ok:
+        # (getUpdates otherwise replays up to 24h of history). The peeked
+        # newest update is never routed: resend anything sent while down.
+        while True:
+            ok, res = telegram_api(token, "getUpdates",
+                                   {"offset": -1, "limit": 1,
+                                    "allowed_updates": ["message"]},
+                                   timeout=30)
+            if ok:
+                break
+            if isinstance(res, str) and res.startswith("network error:"):
+                print(f"note: {res}; retrying", file=sys.stderr)
+                time.sleep(5)
+                if budget and time.time() - start >= budget:
+                    die(f"telegram getUpdates failed: {res}")
+                continue
             die(f"telegram getUpdates failed: {res}")
         ids = [u.get("update_id") for u in res if isinstance(
             u.get("update_id"), int)]
         offset = (max(ids) + 1) if ids else 0
-        telegram_save_offset(key, offset)
-    start = time.time()
+        try:
+            telegram_save_offset(key, offset)
+        except OSError as exc:
+            die(f"telegram offset save failed: {exc}")
     handled = replied = 0
     while True:
         ok, res = telegram_api(token, "getUpdates",
@@ -2494,7 +2510,10 @@ def cmd_telegram(argv):
             else:
                 print(f"note: telegram reply failed ({err2})",
                       file=sys.stderr)
-        telegram_save_offset(key, offset)
+        try:
+            telegram_save_offset(key, offset)
+        except OSError as exc:
+            die(f"telegram offset save failed: {exc}")
         if once:
             break
         if budget and time.time() - start >= budget:

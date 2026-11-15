@@ -27,7 +27,9 @@ Long-polls `getUpdates` (`timeout` 25s, `allowed_updates: ["message"]`,
 `limit` 100). `offset` = last seen `update_id` + 1, persisted per bot
 (sha1 of the token — the token itself is never written) in gitignored
 `.herd/telegram.json`. Missing or corrupt state recovers with a negative
-`offset` (fetch from the end, forget the backlog). `getUpdates` and
+`offset` (fetch from the end, forget the backlog). The peeked newest
+update is confirmed without being routed — resend anything sent while
+the poller was down. `getUpdates` and
 webhooks are mutually exclusive server-side, so this bot never sets one.
 
 Only updates whose `message.chat.id` equals `HERD_TELEGRAM_CHAT_ID` are
@@ -43,9 +45,10 @@ processed; everything else is ignored (offset still advances). Commands:
 
 Replies go to the allowlisted chat via `sendMessage`. A failed reply is
 logged, never fatal, and the offset still advances (no poison loops).
-`getUpdates` network errors sleep 5s and retry until the overall budget
-(default 3600s, 0 = run until interrupted); `--once` does a single cycle
-and exits, which is what the tests use.
+`getUpdates` network errors — including the fresh-start peek — sleep 5s
+and retry until the overall budget (default 3600s, 0 = run until
+interrupted); only API errors and budget exhaustion abort the poller.
+`--once` does a single cycle and exits, which is what the tests use.
 
 Multi-session: the poller inherits its pane's socket like every other verb,
 so it sees exactly one session. Run one `herd telegram` per named session
