@@ -21,6 +21,8 @@ git clone https://github.com/abeebola/herd-fleet.git && cd herd-fleet && ./boots
 3. Links `bin/herd` onto your `PATH` as `~/.local/bin/herd`. If `~/.local/bin` is not on your `PATH`, it tells you to add it.
 4. Installs the orchestrator doctrine into the chosen backend: a `muse` user skill, or a symlink at `~/.agents/skills/herdr-fleet` for `pi`.
 
+Tab-completion for `herd` verbs, `--kind` values, and lane names (bash, and zsh via `bashcompinit`): `source contrib/herd-completion.bash` from `~/.bashrc`/`~/.zshrc` — install lines are in the file header.
+
 Two things bootstrap will not do for you:
 
 - **Model auth.** For `muse`, run `muse login` (browser) or set `META_API_KEY` (bootstrap prints this note; see muse's own login docs). For `pi`, set per-provider keys such as `DEEPSEEK_API_KEY`; see [docs/providers.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/providers.md).
