@@ -9,7 +9,7 @@ the same tabs. Setup is one-time; the daily flow is two commands.
 
 1. On the Mac, turn on Remote Login: System Settings → General →
    Sharing → Remote Login. Note the Mac's hostname (or LAN IP) and your
-   macOS username. SSH listens on the local network only.
+   macOS username. SSH is reachable on the local network only (no port forwarding).
 2. Keep the Mac awake while you work from the phone (a sleeping Mac
    drops the SSH connection; the daemon and its tabs keep running and
    you reattach after).
@@ -47,7 +47,7 @@ or export first. Confirm with:
 
 ```sh
 herd doctor   # gate on the `ready` field
-herd status   # lanes, live/DEAD, and each live agent's pane
+herd status   # lanes with live/DEAD liveness (stray rows carry pane ids)
 ```
 
 ## Finding and attaching the right tab
