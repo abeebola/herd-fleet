@@ -11,7 +11,7 @@ then dies with `agent start failed`.
 Diagnosis: herd budgets 180s per kind by default
 (`bin/herd:25`), overridable with `--timeout` milliseconds or
 `HERD_AGENT_START_TIMEOUT_MS` (`bin/herd:30`). It retries
-`agent_pane_busy` races up to 10 times (`bin/herd:1260`), and retries a
+`agent_pane_busy` races up to 10 times (`bin/herd:1264`), and retries a
 fresh spawn once when the error text contains `timed out waiting for
 agent startup` (`bin/herd:1093`). The retry cleans up the partial tab
 first.
@@ -46,7 +46,7 @@ Symptom: `herd land` exits 3 with a JSON blob naming `conflict`,
 Diagnosis: `merge` runs `git merge --no-ff --no-edit <branch>`
 (`bin/herd:1994`). When `.git/MERGE_HEAD` exists it lists unmerged
 files, aborts the merge, and exits 3 (`bin/herd:1996`). A non-conflict
-merge failure exits 1 (`bin/herd:2004).
+merge failure exits 1 (`bin/herd:2004`).
 
 Fix: resolve in the project tree, then land again from the base branch.
 

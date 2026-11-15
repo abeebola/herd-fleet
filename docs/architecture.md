@@ -17,7 +17,7 @@ Shape: a top-level object with `ship_mode` (default `scratch`) and
 
 All writes go through a locked read-modify-write (`bin/herd:232`).
 The lock file is `.herd/lock` (`bin/herd:238`). Files are owner-only
-mode `0600` because prompts and routes transit them (`bin/herd:229`).
+mode `0600` because prompts and routes transit them (`bin/herd:228`).
 A corrupt ledger is moved aside to `ledger.json.corrupt`, never silently
 rebuilt (`bin/herd:216`). Herd refuses to create a ledger in the home
 directory (`bin/herd:188`).

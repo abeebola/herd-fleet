@@ -26,7 +26,9 @@ HERD_FLEET_NO_INSTALL=1 ./bootstrap.sh --orchestrator muse
 ```
 
 Python gate: `herd` needs `python3`, full-featured at 3.11+.
-Below 3.11 it runs degraded. To install a modern Python instead:
+Below 3.11 only one path degrades: codex trust-seeding is skipped and the
+trust dialog falls through to the handled exit-3 path. To install a modern
+Python instead:
 
 ```sh
 ./bootstrap.sh --install-python
@@ -114,8 +116,9 @@ herd close mylane
 ```
 
 `land` is a no-op note in `scratch` mode and a reminder in `pr` mode.
-Only `merge` mode merges locally. `close` refuses live or dirty lanes
-unless you pass `--force` or `--integrated`.
+Only `merge` mode merges locally. `close` refuses a live agent unless
+you pass `--force`, and refuses a dirty worktree lane unless you pass
+`--force` or `--integrated` (after copying its changes into the project).
 
 ## 5. End the run
 
