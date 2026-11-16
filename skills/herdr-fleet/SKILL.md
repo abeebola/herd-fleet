@@ -356,6 +356,9 @@ worker questions, scope calls), and completion. Both get
 `herd notify "<title>" --body "<one line>" [--sound done|request]` —
 toast, falling back to a macOS notification — AND the same message
 in-channel: notify accompanies, never replaces.
+Phone relay: `herd telegram [--once] [--timeout SEC] [--session NAME]` —
+long-polls the captain's Telegram bot and routes chat to lanes
+(allowlisted chat only; see `docs/telegram.md`).
 
 ## Plan autonomy
 
