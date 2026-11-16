@@ -12,13 +12,15 @@ from test_watch_liveness import WatchLiveness
 class WatchSessionReport(WatchLiveness):
     def setUp(self):
         super().setUp()
-        self.pi_home = tempfile.mkdtemp()
-        self.cwd = tempfile.mkdtemp()
-        os.environ["HERD_PI_HOME"] = self.pi_home
-
-    def tearDown(self):
-        os.environ.pop("HERD_PI_HOME", None)
-        super().tearDown()
+        self.pi_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.pi_tmp.cleanup)
+        self.cwd_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.cwd_tmp.cleanup)
+        self.pi_home = self.pi_tmp.name
+        self.cwd = self.cwd_tmp.name
+        patcher = mock.patch.dict(os.environ, {"HERD_PI_HOME": self.pi_home})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def write_session(self, entries, profile="agent", name="s1.jsonl"):
         safe = "--" + os.path.realpath(self.cwd).lstrip("/").replace("/", "-") + "--"

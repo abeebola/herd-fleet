@@ -23,7 +23,10 @@ class DoctorTests(HerdBase):
             patcher = mock.patch.object(self.herd, name, replacement)
             patcher.start()
             self.addCleanup(patcher.stop)
-        os.environ.pop("DEEPSEEK_API_KEY", None)
+        sentinel = object()
+        saved = os.environ.pop("DEEPSEEK_API_KEY", sentinel)
+        if saved is not sentinel:
+            self.addCleanup(os.environ.__setitem__, "DEEPSEEK_API_KEY", saved)
 
     def doctor(self):
         out, err = io.StringIO(), io.StringIO()
