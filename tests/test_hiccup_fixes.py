@@ -153,6 +153,23 @@ class SpawnHiccups(HerdBase):
                                side_effect=AssertionError("no pane read")):
             self.assertIsNone(self.herd.verify_model_banner("lane", None))
 
+    def test_banner_check_fails_fast_at_login_gate(self):
+        # Live-observed unauthed claude pane: the breadcrumb
+        # "Fable 5 with high effort" carries no "claude" token (want is
+        # {claude, fable, 5}), parked under the login gate. The advisory
+        # check fails on the first read instead of burning the 35s poll.
+        reads = []
+        banner = ("Fable 5 with high effort \u00b7 API Usage Billing\n"
+                  "Not logged in \u00b7 Please run /login")
+
+        def pane(*_a, **_k):
+            reads.append(1)
+            return banner
+        with mock.patch.object(self.herd, "read_pane", pane):
+            self.assertFalse(self.herd.verify_model_banner(
+                "lane", "claude-fable-5", deadline_s=35))
+        self.assertEqual(len(reads), 1)
+
     def test_pi_spawn_level_model_becomes_route(self):
         # HERD-FLEET: pi bakes no --model, so spawn-level --model routes
         # the lane (verified live against deepseek-flash) instead of

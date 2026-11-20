@@ -220,6 +220,12 @@ class OpsTests(HerdBase):
         self.assertEqual(code, 1)
         self.assertIn("claude uses --effort", err)
 
+    def test_ops_effort_error_names_user_flag(self):
+        code, out, err = self.ops(["--kind", "pi", "--effort", "low"])
+        self.assertEqual(code, 1)
+        self.assertIn("--effort is only supported", err)
+        self.assertNotIn("--reasoning-effort is only supported", err)
+
     def test_ops_codex_dies_with_doctrine_message(self):
         code, out, err = self.ops(["--kind", "codex"])
         self.assertEqual(code, 1)

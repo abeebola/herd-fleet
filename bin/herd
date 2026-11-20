@@ -561,9 +561,16 @@ def verify_model_banner(target, model_req, deadline_s=35):
             model_req.rsplit("/", 1)[-1].split(":", 1)[0].lower()) if t]
     deadline = time.time() + deadline_s
     while time.time() < deadline:
-        toks = set(re.split(r"[^a-z0-9]+", (read_pane(target) or "").lower()))
+        text = read_pane(target) or ""
+        toks = set(re.split(r"[^a-z0-9]+", text.lower()))
         if want and all(t in toks for t in want):
             return True
+        # A pane parked at a login gate never renders the model
+        # breadcrumb (live-observed claude: "Fable 5 with high effort"
+        # carries no "claude" token, under "Not logged in / run /login");
+        # fail the advisory check fast instead of burning the deadline.
+        if "not logged in" in text.lower():
+            return False
         time.sleep(3)
     return False
 
@@ -1146,7 +1153,7 @@ def cmd_spawn(argv):
             rec["extra"] = list(extra)
             if lane_model:
                 rec["model"] = lane_model
-            elif kind not in ("pi", "muse"):
+            elif kind not in ("pi", "muse", "claude", "codex"):
                 rec.pop("model", None)
             if spawn_effort is not None:
                 rec["effort"] = spawn_effort
@@ -1417,7 +1424,7 @@ def cmd_ops(argv):
                 die("--reasoning-effort is muse-only; claude uses "
                     "--effort low|medium|high|max")
             if kind not in ("muse", "claude"):
-                die("--reasoning-effort is only supported for --kind muse "
+                die(f"{a} is only supported for --kind muse "
                     "(claude uses --effort low|medium|high|max)")
             if i + 1 >= len(argv):
                 die(f"{a} requires a value")
@@ -1542,17 +1549,14 @@ def cmd_ops(argv):
         if model is not None:
             kargs += ["--model", model]
         model_req = model
-    elif kind in ("claude", "codex"):
-        # No doctrine path: the herdr-fleet skill loads only for muse
-        # (first prompt) and pi (--skill); a claude/codex ops pane would
-        # start skill-less and silent. Fail closed with the reason and
-        # the kinds that carry the doctrine, instead of starting it.
+    else:
+        # No doctrine path (covers the known claude/codex kinds and any
+        # other kind): the herdr-fleet skill loads only for muse (first
+        # prompt) and pi (--skill); such an ops pane would start
+        # skill-less and silent. Fail closed with the reason and the
+        # kinds that carry the doctrine, instead of starting it.
         # (--model/--effort already parsed above; the pane itself is
         # what is refused here.)
-        die(f"herd ops has no doctrine path for --kind {kind}: the "
-            f"herdr-fleet skill loads only for muse (first prompt) and "
-            f"pi (--skill); use --kind muse|pi for the orchestrator")
-    else:
         die(f"herd ops has no doctrine path for --kind {kind}: the "
             f"herdr-fleet skill loads only for muse (first prompt) and "
             f"pi (--skill); use --kind muse|pi for the orchestrator")
