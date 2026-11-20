@@ -129,8 +129,17 @@ KIND_ARGS = {
     # escalation path (observed on a live ops session).
     "muse": ["--trust-workspace", "--disable-approval", "--disable-sandbox",
              "--reasoning-effort", "high"],
+    # P1-1: no sandbox flag exists in the installed CLI (2.1.92), so
+    # bypassPermissions stays and is account-level by design — the CLI's
+    # own warning says to use it only in a sandboxed container/VM with
+    # restricted internet. That warning is itself a startup dialog that
+    # would block the lane; --settings pre-accepts it for herd lanes
+    # only (flag-scoped, no user files touched), verified live: without
+    # it the agent starts Blocked on the Yes/No gate, with it the pane
+    # reaches idle and renders the model breadcrumb.
     "claude": ["--model", "claude-fable-5", "--effort", "high",
-               "--permission-mode", "bypassPermissions"],
+               "--permission-mode", "bypassPermissions",
+               "--settings", '{"skipDangerousModePermissionPrompt":true}'],
     "codex": ["-m", "gpt-6-astra", "-c", 'model_reasoning_effort="high"',
               "-s", "workspace-write", "-a", "never", "--no-alt-screen"],
     # HERD-FLEET: upstream pinned the author's Kimi model here; the fleet
@@ -955,16 +964,22 @@ def cmd_spawn(argv):
             profile = argv[i + 1]; i += 2
         elif a == "--":
             extra = argv[i + 1:]; saw_ddash = True; break
-        elif a == "--model" and kind in ("pi", "muse") and "--model" not in baked:
+        elif a == "--model" and kind in ("pi", "muse", "claude", "codex"):
             # HERD-FLEET: pi bakes no --model (neutral roster) and neither
             # does muse (its default is role-based, applied below), so a
             # spawn-level --model becomes the lane's model route. Provider
             # is inferred from the id prefix (verified), so no --provider
             # flag is needed at this level; extras can still add one.
+            # claude/codex bake a default model flag; the override
+            # replaces it below (replace-not-duplicate), so this gate
+            # runs before the baked-duplicate branch catches it.
             if i + 1 >= len(argv):
                 die("--model requires a value")
             spawn_model = argv[i + 1]; i += 2
-        elif a in ("--reasoning-effort", "--effort") and kind == "muse":
+        elif a in ("--reasoning-effort", "--effort") and kind in ("muse", "claude"):
+            if kind == "claude" and a == "--reasoning-effort":
+                die("--reasoning-effort is muse-only; claude uses "
+                    "--effort low|medium|high|max")
             if i + 1 >= len(argv):
                 die(f"{a} requires a value")
             spawn_effort = argv[i + 1]; i += 2
@@ -1033,7 +1048,7 @@ def cmd_spawn(argv):
             rec["ours"] = bool(rec.get("ours")) and same_pane
             rec.update(kind=kind, pane=a["pane_id"], tab=a["tab_id"])
             # explicit argv refreshes the recorded launch; gaps keep it
-            if spawn_model is not None and kind in ("pi", "muse"):
+            if spawn_model is not None and kind in ("pi", "muse", "claude", "codex"):
                 rec["model"] = spawn_model
             if spawn_effort is not None:
                 rec["effort"] = spawn_effort
@@ -1086,6 +1101,18 @@ def cmd_spawn(argv):
             kargs = _with_flag(kargs, "--reasoning-effort", spawn_effort)
         if spawn_model == MUSE_WONDER_MODEL:
             kargs = _with_flag(kargs, "--contributor-mode", "on")
+    elif kind == "claude":
+        # The claude route replaces the baked --model/--effort pair
+        # rather than duplicating it (single-value flags).
+        if spawn_model is not None:
+            kargs = _with_flag(kargs, "--model", spawn_model)
+        if spawn_effort is not None:
+            kargs = _with_flag(kargs, "--effort", spawn_effort)
+    elif kind == "codex":
+        # codex names its model flag -m; a spawn-level --model replaces
+        # the baked default through the same replace-not-duplicate helper.
+        if spawn_model is not None:
+            kargs = _with_flag(kargs, "-m", spawn_model)
     elif spawn_model is not None:
         # Spawn-level route rides last, so it wins over extras (matching
         # pi's own last-wins) and feeds the model verification below.
@@ -1104,12 +1131,12 @@ def cmd_spawn(argv):
         if rc != 0:
             die(f"agent start failed: {d}")
         model_req = None
-        if kind in ("pi", "muse"):
+        if kind in ("pi", "muse", "claude", "codex"):
             for j, a in enumerate(kargs):
-                if a == "--model" and j + 1 < len(kargs):
+                if a in ("--model", "-m") and j + 1 < len(kargs):
                     model_req = kargs[j + 1]  # last wins, matching pi itself
         model_ok = verify_model_banner(lane, model_req)
-        lane_model = spawn_model if kind in ("pi", "muse") else None
+        lane_model = spawn_model if kind in ("pi", "muse", "claude", "codex") else None
 
         def refresh(led):
             rec = led["lanes"].setdefault(lane, {})
@@ -1167,14 +1194,15 @@ def cmd_spawn(argv):
                   "and retrying once", file=sys.stderr)
             continue
         die(f"agent start failed: {d}")
-    # Every pi and muse spawn verifies the model (baked or overridden)
-    # against the pane banner (pi-powerline's plain-text breadcrumb, e.g.
-    # "Claude Fable 5" for claude-bridge/claude-fable-5). Advisory, never
-    # fatal: verified false means the orchestrator must check before sending.
+    # Every pi, muse, claude, and codex spawn verifies the model (baked
+    # or overridden) against the pane banner (pi-powerline's plain-text
+    # breadcrumb, e.g. "Claude Fable 5" for claude-bridge/claude-fable-5).
+    # Advisory, never fatal: verified false means the orchestrator must
+    # check before sending.
     model_req = None
-    if kind in ("pi", "muse"):
+    if kind in ("pi", "muse", "claude", "codex"):
         for j, a in enumerate(kargs):
-            if a == "--model" and j + 1 < len(kargs):
+            if a in ("--model", "-m") and j + 1 < len(kargs):
                 model_req = kargs[j + 1]  # last one wins, matching pi itself
     model_ok = verify_model_banner(lane, model_req)
     rec = {**target, "kind": kind, "state": "queued", "ours": True}
@@ -1182,7 +1210,7 @@ def cmd_spawn(argv):
         rec["profile"] = profile
     if no_nudge:
         rec["no_nudge"] = True
-    lane_model = spawn_model if kind in ("pi", "muse") else None
+    lane_model = spawn_model if kind in ("pi", "muse", "claude", "codex") else None
     if lane_model:
         rec["model"] = lane_model
     rec["extra"] = list(extra)
@@ -1378,15 +1406,19 @@ def cmd_ops(argv):
             kind = argv[i + 1]
             i += 2
         elif a == "--model":
-            if kind not in ("muse", "pi"):
-                die("--model is only supported for --kind muse|pi")
+            if kind not in ("muse", "pi", "claude", "codex"):
+                die("--model is only supported for --kind muse|pi|claude|codex")
             if i + 1 >= len(argv):
                 die("--model requires a value")
             model = argv[i + 1]
             i += 2
         elif a in ("--reasoning-effort", "--effort"):
-            if kind != "muse":
-                die("--reasoning-effort is only supported for --kind muse")
+            if kind == "claude" and a == "--reasoning-effort":
+                die("--reasoning-effort is muse-only; claude uses "
+                    "--effort low|medium|high|max")
+            if kind not in ("muse", "claude"):
+                die("--reasoning-effort is only supported for --kind muse "
+                    "(claude uses --effort low|medium|high|max)")
             if i + 1 >= len(argv):
                 die(f"{a} requires a value")
             effort = argv[i + 1]
@@ -1510,6 +1542,20 @@ def cmd_ops(argv):
         if model is not None:
             kargs += ["--model", model]
         model_req = model
+    elif kind in ("claude", "codex"):
+        # No doctrine path: the herdr-fleet skill loads only for muse
+        # (first prompt) and pi (--skill); a claude/codex ops pane would
+        # start skill-less and silent. Fail closed with the reason and
+        # the kinds that carry the doctrine, instead of starting it.
+        # (--model/--effort already parsed above; the pane itself is
+        # what is refused here.)
+        die(f"herd ops has no doctrine path for --kind {kind}: the "
+            f"herdr-fleet skill loads only for muse (first prompt) and "
+            f"pi (--skill); use --kind muse|pi for the orchestrator")
+    else:
+        die(f"herd ops has no doctrine path for --kind {kind}: the "
+            f"herdr-fleet skill loads only for muse (first prompt) and "
+            f"pi (--skill); use --kind muse|pi for the orchestrator")
     kargs += list(extra)
     dead = dead_ops_tab(alive, ops_name)
     if dead is not None:
