@@ -4,7 +4,7 @@
 One command per orchestrator intent; all herdr mechanics live here.
 Ledger: <project>/.herd/ledger.json  (project = cwd, or HERD_PROJECT).
 """
-import contextlib, fcntl, hashlib, io, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
+import contextlib, fcntl, hashlib, io, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 import urllib.request
 
 
@@ -2292,11 +2292,457 @@ def cmd_adopt(argv):
           f"herd close will refuse it", file=sys.stderr)
 
 
+# ---------- headed-browser harness (`herd browser`) ----------
+
+# Managed headed-by-default Chrome instances any lane can drive over CDP.
+# Each instance gets a scratch profile under <project>/.herd/browsers/
+# (never the captain's profile), a free loopback CDP port, and a ledger
+# record {port, pid, profile, lane}. `browser stop` kills ONLY recorded
+# PIDs whose live command line still carries the recorded profile path —
+# never anything else. Handoff contract + focus etiquette: docs/browser.md.
+
+BROWSER_PORT_FIRST = 9222
+BROWSER_PORT_LAST = 9331
+BROWSER_STARTUP_TIMEOUT = 20  # seconds to wait for the DevTools endpoint
+BROWSER_STOP_GRACE = 5  # seconds of SIGTERM grace before SIGKILL
+
+DARWIN_CHROME_APP = "/Applications/Google Chrome.app"
+CHROME_BIN_CANDIDATES = ("google-chrome", "google-chrome-stable", "chromium",
+                         "chromium-browser")
+DARWIN_CHROME_BINS = ("/Applications/Google Chrome.app/Contents/MacOS/"
+                      "Google Chrome",)
+
+
+def browser_root():
+    return os.path.join(HERD_DIR, "browsers")
+
+
+def find_chrome_binary():
+    """Chrome/Chromium binary, or None. HERD_CHROME_BINARY wins outright
+    (must be executable); then PATH, then the macOS app bundle."""
+    env = os.environ.get("HERD_CHROME_BINARY")
+    if env:
+        if os.path.isfile(env) and os.access(env, os.X_OK):
+            return env
+        return None
+    for cand in CHROME_BIN_CANDIDATES:
+        path = shutil.which(cand)
+        if path:
+            return path
+    if sys.platform == "darwin":
+        for path in DARWIN_CHROME_BINS:
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+    return None
+
+
+def darwin_chrome_app():
+    """The .app bundle for a focus-stealing-free headed launch, or None
+    (headless, non-macOS, or no bundle installed)."""
+    if sys.platform != "darwin":
+        return None
+    app = os.environ.get("HERD_CHROME_APP") or DARWIN_CHROME_APP
+    return app if os.path.isdir(app) else None
+
+
+def browser_port_free(port):
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        with contextlib.suppress(OSError):
+            s.close()
+
+
+def _proc_cmdline(pid):
+    """Full command line of pid, or None (no such process / unreadable).
+    Never dies: an unknown PID is a normal stop/sweep case, not an error."""
+    try:
+        with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
+            return f.read().replace(b"\0", b" ").decode(
+                "utf-8", "replace").strip()
+    except (FileNotFoundError, NotADirectoryError, PermissionError,
+            ValueError, OSError):
+        pass
+    try:
+        p = subprocess.run(["ps", "-p", str(int(pid)), "-o", "args="],
+                           capture_output=True, text=True)
+    except (FileNotFoundError, ValueError):
+        return None
+    return (p.stdout or "").strip() or None
+
+
+def browser_pid_owns_profile(pid, profile):
+    """Does this PID's live command line still carry the recorded scratch
+    profile? The stop-safety gate: a reused PID or the captain's own
+    Chrome never matches, so neither is ever killed."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or not profile:
+        return False
+    cmd = _proc_cmdline(pid)
+    return bool(cmd) and profile in cmd
+
+
+def browser_is_live(rec):
+    return browser_pid_owns_profile(rec.get("pid"), rec.get("profile") or "")
+
+
+def browser_live_ports(led):
+    return {rec.get("port") for rec in led.get("browsers", {}).values()
+            if browser_is_live(rec)}
+
+
+def browser_alloc_port(led, want=None):
+    """A CDP port no live harness browser holds and nothing on this
+    machine has bound. Runs under the ledger lock, and the chosen port is
+    recorded before the lock releases — so two concurrent starts never
+    collide. A foreign process grabbing the port in the launch window
+    fails the readiness probe instead (start dies, nothing recorded)."""
+    live = browser_live_ports(led)
+    if want is not None:
+        if want in live:
+            die(f"CDP port {want} is already held by a live harness browser")
+        if not browser_port_free(want):
+            die(f"CDP port {want} is already in use on this machine")
+        return want
+    for port in range(BROWSER_PORT_FIRST, BROWSER_PORT_LAST + 1):
+        if port in live:
+            continue
+        if browser_port_free(port):
+            return port
+    die(f"no free CDP port in {BROWSER_PORT_FIRST}-{BROWSER_PORT_LAST}")
+
+
+def browser_id_for(led, lane, port):
+    base = f"{lane}-{port}" if lane else f"chrome-{port}"
+    bid, n = base, 2
+    while bid in led.get("browsers", {}):
+        bid = f"{base}-{n}"
+        n += 1
+    return bid
+
+
+def browser_find_pid(profile, port, timeout=15):
+    """PID of the live process whose command line carries both the scratch
+    profile and the CDP port — the main browser process. None on timeout."""
+    needle_port = f"--remote-debugging-port={port}"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            p = subprocess.run(["pgrep", "-f",
+                                f"user-data-dir={profile}"],
+                               capture_output=True, text=True)
+        except FileNotFoundError:
+            return None
+        for line in p.stdout.splitlines():
+            try:
+                pid = int(line.split()[0])
+            except (ValueError, IndexError):
+                continue
+            cmd = _proc_cmdline(pid)
+            if cmd and profile in cmd and needle_port in cmd:
+                return pid
+        time.sleep(0.5)
+    return None
+
+
+def browser_launch_chrome(binary, port, profile, headless, bid):
+    """Start Chrome detached (outlives herd). Returns the browser PID.
+    Raises RuntimeError on launch/discovery failure (caller cleans up)."""
+    os.makedirs(browser_root(), exist_ok=True)
+    os.makedirs(profile, exist_ok=True)
+    log_path = os.path.join(browser_root(), f"{bid}.log")
+    flags = [f"--remote-debugging-port={port}",
+             "--remote-debugging-address=127.0.0.1",
+             "--remote-allow-origins=*",
+             f"--user-data-dir={profile}",
+             "--no-first-run", "--no-default-browser-check", "about:blank"]
+    if headless:
+        flags = ["--headless=new"] + flags
+    app = None if headless else darwin_chrome_app()
+    logf = open(log_path, "a")
+    try:
+        if app is not None:
+            # macOS `open -g`: the headed window opens WITHOUT stealing
+            # the captain's focus (focus etiquette, docs/browser.md).
+            # `open` exits at once, so discover the browser PID by its
+            # scratch profile + port in the live command line.
+            p = subprocess.run(
+                ["open", "-g", "-n", "-a", app, "--args"] + flags,
+                capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            if p.returncode != 0:
+                raise RuntimeError(
+                    f"'open -g' failed: {(p.stdout + p.stderr).strip()[-500:]}")
+            pid = browser_find_pid(profile, port)
+            if pid is None:
+                raise RuntimeError("Chrome did not appear after 'open -g' "
+                                   f"(see {log_path})")
+            return pid
+        proc = subprocess.Popen(
+            [binary] + flags, stdin=subprocess.DEVNULL,
+            stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
+        return proc.pid
+    finally:
+        logf.close()
+
+
+def browser_wait_ready(port, timeout=BROWSER_STARTUP_TIMEOUT):
+    deadline = time.time() + timeout
+    url = f"http://127.0.0.1:{port}/json/version"
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2) as r:
+                if "webSocketDebuggerUrl" in r.read().decode():
+                    return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def browser_drop_record(bid, profile, reason):
+    """Unrecord a failed start and remove its scratch profile, then die."""
+    def unreserve(led):
+        led.get("browsers", {}).pop(bid, None)
+    with contextlib.suppress(Exception):
+        mutate(unreserve)
+    shutil.rmtree(profile, ignore_errors=True)
+    die(reason)
+
+
+def cmd_browser_start(argv):
+    headed, seen_headed, seen_headless = True, False, False
+    want, lane = None, ""
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--headed":
+            headed, seen_headed = True, True
+            i += 1
+        elif a == "--headless":
+            headed, seen_headless = False, True
+            i += 1
+        elif a == "--port":
+            if i + 1 >= len(argv):
+                die("--port requires a value")
+            try:
+                want = int(argv[i + 1])
+            except ValueError:
+                die(f"invalid --port {argv[i + 1]!r}: integer 1-65535")
+            if not 1 <= want <= 65535:
+                die(f"invalid --port {want}: integer 1-65535")
+            i += 2
+        elif a == "--lane":
+            if i + 1 >= len(argv):
+                die("--lane requires a value")
+            check_agent_name(argv[i + 1], "lane")
+            lane = argv[i + 1]
+            i += 2
+        else:
+            die(f"unknown arg {a}")
+    if seen_headed and seen_headless:
+        die("--headed and --headless conflict; pass one")
+    binary = find_chrome_binary()
+    if binary is None:
+        if os.environ.get("HERD_CHROME_BINARY"):
+            die(f"HERD_CHROME_BINARY={os.environ['HERD_CHROME_BINARY']!r} "
+                f"is not an executable file")
+        die("no Chrome/Chromium found (tried PATH google-chrome/chromium "
+            "and Google Chrome.app); install Chrome or set "
+            "HERD_CHROME_BINARY=<path>")
+
+    def reserve(led):
+        browsers = led.setdefault("browsers", {})
+        port = browser_alloc_port(led, want)
+        bid = browser_id_for(led, lane, port)
+        profile = os.path.join(browser_root(), "profiles", bid)
+        browsers[bid] = {"id": bid, "port": port, "pid": None,
+                         "profile": profile, "lane": lane,
+                         "headless": not headed,
+                         "cdp": f"http://127.0.0.1:{port}",
+                         "started": int(time.time())}
+        return bid, port, profile
+    bid, port, profile = mutate(reserve)
+
+    try:
+        pid = browser_launch_chrome(binary, port, profile, not headed, bid)
+    except Exception as exc:
+        browser_drop_record(bid, profile, f"browser start failed: {exc}")
+    if not browser_wait_ready(port):
+        with contextlib.suppress(Exception):
+            if browser_pid_owns_profile(pid, profile):
+                os.kill(pid, signal.SIGTERM)
+        browser_drop_record(
+            bid, profile,
+            f"Chrome (pid {pid}) did not answer CDP on port {port} within "
+            f"{BROWSER_STARTUP_TIMEOUT}s; see {browser_root()}/{bid}.log")
+
+    def record(led):
+        rec = led.get("browsers", {}).get(bid)
+        if rec is not None:
+            rec["pid"] = pid
+    mutate(record)
+    print(json.dumps({"ok": True, "id": bid, "port": port, "pid": pid,
+                      "profile": profile, "lane": lane,
+                      "headless": not headed,
+                      "cdp": f"http://127.0.0.1:{port}"}))
+
+
+def cmd_browser_stop(argv):
+    lane_flag, targets = None, []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--lane":
+            if i + 1 >= len(argv):
+                die("--lane requires a value")
+            lane_flag = argv[i + 1]
+            i += 2
+        elif a.startswith("-"):
+            die(f"unknown arg {a}")
+        else:
+            targets.append(a)
+            i += 1
+    if lane_flag is not None:
+        if targets:
+            die("pass one target: <id|port|lane|all> or --lane <lane>")
+        targets = [lane_flag]
+    if not targets:
+        die("usage: herd browser stop <id|port|lane|all> [--lane <lane>]")
+    if len(targets) > 1:
+        die("pass one target: <id|port|lane|all> (or stop all)")
+    target = targets[0]
+    browsers = load().get("browsers", {})
+    if not browsers:
+        die("no recorded harness browsers")
+    if target == "all":
+        recs = list(browsers.values())
+    elif target in browsers:
+        recs = [browsers[target]]
+    elif target.isdigit():
+        by_port = [r for r in browsers.values()
+                   if r.get("port") == int(target)]
+        by_pid = [r for r in browsers.values()
+                  if r.get("pid") == int(target)]
+        recs = by_port or by_pid
+        if not recs:
+            # A live PID that is not ours is a refusal, not an unknown:
+            # stop only ever kills recorded harness PIDs.
+            if _proc_cmdline(int(target)) is not None:
+                die(f"refusing: pid {target} is not a recorded harness "
+                    f"browser (stop kills recorded instances only; kill it "
+                    f"by hand if needed)", 4)
+            die(f"unknown browser {target!r}")
+    else:
+        recs = [r for r in browsers.values() if r.get("lane") == target]
+        if not recs:
+            die(f"unknown browser {target!r} "
+                f"(no id, port, or lane matches)")
+    # Fail closed BEFORE killing anything: a recorded PID whose live
+    # command line no longer carries its scratch profile is PID reuse or
+    # someone else's process — never ours to kill.
+    refused = [r for r in recs
+               if r.get("pid")
+               and _proc_cmdline(r["pid"]) is not None
+               and not browser_pid_owns_profile(
+                   r["pid"], r.get("profile") or "")]
+    if refused:
+        detail = ", ".join(
+            f"{r['id']} (recorded pid {r['pid']} no longer carries its "
+            f"profile)" for r in refused)
+        die(f"refusing to stop {len(refused)} browser(s): {detail} — "
+            f"killed nothing; remove the stale record by hand if needed", 4)
+    stopped, gone, failed = [], [], []
+    for r in recs:
+        pid = r.get("pid")
+        if pid and browser_pid_owns_profile(pid, r.get("profile") or ""):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGTERM)
+            deadline = time.time() + BROWSER_STOP_GRACE
+            while (time.time() < deadline
+                   and browser_pid_owns_profile(pid, r.get("profile") or "")):
+                time.sleep(0.2)
+            if browser_pid_owns_profile(pid, r.get("profile") or ""):
+                with contextlib.suppress(ProcessLookupError,
+                                         PermissionError):
+                    os.kill(pid, signal.SIGKILL)
+            if browser_pid_owns_profile(pid, r.get("profile") or ""):
+                failed.append(r["id"])
+                continue
+            stopped.append(r["id"])
+        else:
+            gone.append(r["id"])
+        # Scratch cleanup stays inside our own root — never the captain's
+        # profile, never anywhere else.
+        prof = os.path.realpath(r.get("profile") or "")
+        if prof.startswith(os.path.realpath(browser_root()) + os.sep):
+            shutil.rmtree(r["profile"], ignore_errors=True)
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(browser_root(), f"{r['id']}.log"))
+    keep = set(failed)
+
+    def unrecord(led):
+        for r in recs:
+            if r["id"] not in keep:
+                led.get("browsers", {}).pop(r["id"], None)
+    mutate(unrecord)
+    out = {"ok": True, "stopped": stopped, "gone": gone}
+    if failed:
+        out["ok"] = False
+        out["failed"] = failed
+        print(json.dumps(out))
+        sys.exit(4)
+    print(json.dumps(out))
+
+
+def cmd_browser_list(_argv):
+    led = load()
+    rows = []
+    for bid in sorted(led.get("browsers", {})):
+        rec = dict(led["browsers"][bid])
+        rec["live"] = browser_is_live(rec)
+        rows.append(rec)
+    print(json.dumps({"ok": True, "browsers": rows}))
+
+
+def cmd_browser(argv):
+    if not argv or argv[0].startswith("-"):
+        die("usage: herd browser start [--headed|--headless] "
+            "[--port N] [--lane L] | stop <id|port|lane|all> | list")
+    verb, rest = argv[0], argv[1:]
+    if verb == "start":
+        cmd_browser_start(rest)
+    elif verb == "stop":
+        cmd_browser_stop(rest)
+    elif verb == "list":
+        if rest:
+            die("usage: herd browser list")
+        cmd_browser_list(rest)
+    else:
+        die(f"unknown browser verb {verb!r} (start|stop|list)")
+
+
 def cmd_sweep(_argv):
     # Read-only teardown check: never kills, closes, or deletes anything.
     # Exit 0 when clean, 4 (gate family) when dirty.
     checks = []
     strays = []
+    led = load()
+    recorded_pids = {rec.get("pid")
+                     for rec in led.get("browsers", {}).values()
+                     if isinstance(rec.get("pid"), int)}
+    # Scratch profiles of recorded instances: Chrome helpers inherit the
+    # main process's flags (user-data-dir, remote-debugging-port), so
+    # match them by profile path as well as by PID.
+    recorded_profiles = {rec.get("profile")
+                         for rec in led.get("browsers", {}).values()
+                         if rec.get("profile")}
     try:
         p = subprocess.run(
             ["pgrep", "-fl",
@@ -2307,8 +2753,17 @@ def cmd_sweep(_argv):
                        "detail": "pgrep not found; skipped"})
     else:
         # Drop pgrep's own line (cf. the `grep -v pgrep` in the manual sweep).
+        # Recorded harness PIDs are reported precisely under
+        # harness-browsers below, not as anonymous strays.
+        def _hit_pid(line):
+            try:
+                return int(line.split()[0])
+            except (ValueError, IndexError):
+                return None
         hits = [l for l in p.stdout.splitlines()
-                if l.strip() and "pgrep" not in l]
+                if l.strip() and "pgrep" not in l
+                and _hit_pid(l) not in recorded_pids
+                and not any(prof in l for prof in recorded_profiles)]
         strays.extend(hits)
         checks.append({"name": "lane-processes",
                        "ok": not hits,
@@ -2337,7 +2792,17 @@ def cmd_sweep(_argv):
                        "ok": not servers,
                        "detail": ("no listening dev servers" if not servers else
                                   f"{len(servers)} listening server(s)")})
-    led = load()
+    live_harness = [rec for _, rec in sorted(led.get("browsers", {}).items())
+                    if browser_is_live(rec)]
+    for rec in live_harness:
+        strays.append(f"browser {rec['id']} port={rec['port']} "
+                      f"lane={rec.get('lane') or '-'} pid={rec['pid']}")
+    checks.append({"name": "harness-browsers",
+                   "ok": not live_harness,
+                   "detail": ("no live harness browsers" if not live_harness
+                              else f"{len(live_harness)} live harness "
+                              "browser(s): "
+                              + ", ".join(r["id"] for r in live_harness))})
     open_lanes = sorted(lane for lane, rec in led.get("lanes", {}).items()
                         if rec.get("state") != "closed")
     strays.extend(f"lane {lane} state={led['lanes'][lane].get('state')}"
@@ -2524,7 +2989,8 @@ def cmd_telegram(argv):
 CMDS = {"spawn": cmd_spawn, "send": cmd_send, "watch": cmd_watch, "status": cmd_status,
         "set": cmd_set, "triage": cmd_triage, "land": cmd_land, "close": cmd_close,
         "notify": cmd_notify, "ops": cmd_ops, "doctor": cmd_doctor,
-        "adopt": cmd_adopt, "sweep": cmd_sweep, "telegram": cmd_telegram}
+        "adopt": cmd_adopt, "sweep": cmd_sweep, "telegram": cmd_telegram,
+        "browser": cmd_browser}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
