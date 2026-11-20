@@ -342,3 +342,13 @@ The suite stood at 205 tests at the time of writing. Concurrency items
 (P0-1…P0-3, P1-9) additionally need a two-process reproduction (two
 simultaneous `herd` invocations against a scratch project) — a
 single-process unit test cannot demonstrate the race is closed.
+
+## Bugs
+- [minor] docs/browser.md:20 — Port paragraph says 'each picks the next free port from 9222 up' but omits the implemented upper bound: bin/herd BROWSER_PORT_FIRST=9222 / BROWSER_PORT_LAST=9331 and browser_alloc_port scans only 9222-9331.
+- [nit] bin/herd:2569 — Ledger record writes a 'started' timestamp that no reader (list output, stop, sweep) consumes.
+- [nit] bin/herd:2469 — browser_launch_chrome opens the per-instance log file before the macOS open -g / Popen branch, so a failed launch leaves an empty log file behind.
+- [nit] bin/herd:2525 — --headed is a near-no-op (headed is already the default); its only effect is the --headed+--headless conflict error.
+- [minor] docs/browser.md:83 — Linux headed path (takes focus, use --headless for background runs) is docs-only: no platform-forced unit test and no live Linux run; macOS open -g path was verified live.
+- [minor] docs/browser.md:33 — Live repro proved CDP /json/version + ledger/ps match but never executed the documented connectOverCDP snippet to drive a page (title round-trip).
+- [minor] bin/herd:2378 — Captain-Chrome safety (browser_pid_owns_profile pid+cmdline gate, fail-closed exit-4 refusal) rests on stubbed reused-PID/unrecorded-PID unit tests; the live env had no captain Chrome to refuse against.
+- [nit] bin/herd:2455 — Popen/headless launch, /proc-vs-ps cmdline fallback, and HERD_CHROME_BINARY/HERD_CHROME_APP overrides are stubbed in tests and absent from the live repro (macOS open -g only).
