@@ -68,19 +68,72 @@ class SpawnHiccups(HerdBase):
         self.assertEqual(self.start_call().count("--approve"), 1)
         self.assertIn("ignoring duplicate pi launch flag --approve", err)
 
-    def test_baked_flag_value_is_consumed_and_ignored(self):
-        # HERD-FLEET: re-targeted from pi to claude. Upstream pinned this
-        # test to pi's baked Kimi model; the fleet roster is neutral (no
-        # baked pi model), so the duplicate-ignore intent is now pinned to
-        # claude, which still bakes --model. See
-        # test_pi_spawn_level_model_becomes_route for the pi behavior.
-        code, _, err = self.spawn(
-            ["lane", "--model", "not/the-baked-model", "--kind", "claude"])
+    def test_claude_spawn_level_model_replaces_baked_default(self):
+        # P1-4: a spawn-level --model replaces the baked
+        # --model claude-fable-5 (replace-not-duplicate, same pattern
+        # muse uses) instead of being swallowed as a duplicate flag.
+        # See test_pi_spawn_level_model_becomes_route for the pi behavior.
+        with mock.patch.object(self.herd, "read_pane",
+                               lambda *_a, **_k: "Claude Sonnet 4-6 ready"):
+            code, out, err = self.spawn(
+                ["lane", "--model", "claude-sonnet-4-6", "--kind", "claude"])
         self.assertEqual(code, 0, err)
         call = self.start_call()
         self.assertEqual(call.count("--model"), 1)
-        self.assertIn("claude-fable-5", call)
-        self.assertNotIn("not/the-baked-model", call)
+        self.assertEqual(call[call.index("--model") + 1], "claude-sonnet-4-6")
+        self.assertNotIn("claude-fable-5", call)
+        result = json.loads(out)
+        self.assertEqual(result["model"], "claude-sonnet-4-6")
+        self.assertTrue(result["model_verified"])
+        self.assertEqual(self.read_ledger()["lanes"]["lane"]["model"],
+                         "claude-sonnet-4-6")
+
+    def test_claude_spawn_defaults_keep_baked_model_and_effort(self):
+        with mock.patch.object(self.herd, "read_pane",
+                               lambda *_a, **_k: "Claude Fable 5 ready"):
+            code, out, err = self.spawn(["lane", "--kind", "claude"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], "claude-fable-5")
+        self.assertEqual(call.count("--effort"), 1)
+        self.assertEqual(call[call.index("--effort") + 1], "high")
+        self.assertTrue(json.loads(out)["model_verified"])
+
+    def test_claude_spawn_effort_override_replaces_baked(self):
+        with mock.patch.object(self.herd, "read_pane",
+                               lambda *_a, **_k: "Claude Fable 5 ready"):
+            code, out, err = self.spawn(
+                ["lane", "--kind", "claude", "--effort", "medium"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--effort"), 1)
+        self.assertEqual(call[call.index("--effort") + 1], "medium")
+        self.assertNotIn("high", call)
+        self.assertEqual(self.read_ledger()["lanes"]["lane"]["effort"],
+                         "medium")
+
+    def test_claude_reasoning_effort_rejected_with_hint(self):
+        code, _, err = self.spawn(
+            ["lane", "--kind", "claude", "--reasoning-effort", "low"])
+        self.assertEqual(code, 1)
+        self.assertIn("claude uses --effort", err)
+
+    def test_codex_spawn_level_model_replaces_baked_dash_m(self):
+        # Uniform helper: codex names its model flag -m, so --model
+        # replaces the baked -m through the same replace-not-duplicate
+        # helper instead of dying unknown-arg.
+        with mock.patch.object(self.herd, "read_pane",
+                               lambda *_a, **_k: "O4 Mini ready"):
+            code, out, err = self.spawn(
+                ["lane", "--model", "o4-mini", "--kind", "codex"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("-m"), 1)
+        self.assertEqual(call[call.index("-m") + 1], "o4-mini")
+        self.assertNotIn("--model", call)
+        self.assertNotIn("gpt-6-astra", call)
+        self.assertEqual(json.loads(out)["model"], "o4-mini")
 
     def test_muse_spawn_verifies_banner_model(self):
         with mock.patch.object(self.herd, "read_pane",
@@ -99,6 +152,23 @@ class SpawnHiccups(HerdBase):
         with mock.patch.object(self.herd, "read_pane",
                                side_effect=AssertionError("no pane read")):
             self.assertIsNone(self.herd.verify_model_banner("lane", None))
+
+    def test_banner_check_fails_fast_at_login_gate(self):
+        # Live-observed unauthed claude pane: the breadcrumb
+        # "Fable 5 with high effort" carries no "claude" token (want is
+        # {claude, fable, 5}), parked under the login gate. The advisory
+        # check fails on the first read instead of burning the 35s poll.
+        reads = []
+        banner = ("Fable 5 with high effort \u00b7 API Usage Billing\n"
+                  "Not logged in \u00b7 Please run /login")
+
+        def pane(*_a, **_k):
+            reads.append(1)
+            return banner
+        with mock.patch.object(self.herd, "read_pane", pane):
+            self.assertFalse(self.herd.verify_model_banner(
+                "lane", "claude-fable-5", deadline_s=35))
+        self.assertEqual(len(reads), 1)
 
     def test_pi_spawn_level_model_becomes_route(self):
         # HERD-FLEET: pi bakes no --model, so spawn-level --model routes

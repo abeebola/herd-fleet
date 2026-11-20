@@ -190,10 +190,47 @@ class OpsTests(HerdBase):
         self.assertEqual(code, 1)
         self.assertIn("unknown arg --bogus", err)
 
-    def test_ops_model_rejected_for_claude(self):
+    def test_ops_claude_dies_with_doctrine_message(self):
+        # P1-5: no silent skill-less pane. --model parses for claude
+        # (no "--model is only supported" gate), then the start refuses
+        # with the doctrine reason and the kinds that carry it.
         code, out, err = self.ops(["--kind", "claude", "--model", "x"])
         self.assertEqual(code, 1)
-        self.assertIn("--model is only supported for --kind muse|pi", err)
+        self.assertIn("no doctrine path for --kind claude", err)
+        self.assertIn("--kind muse|pi", err)
+        self.assertNotIn("only supported for", err)
+        self.assertFalse(any(c[:2] == ("agent", "start") for c in self.calls))
+
+    def test_ops_claude_doctrine_die_regardless_of_arg_order(self):
+        # Pre-scan already resolves --kind, so a leading --model still
+        # routes to claude (and then to the doctrine refusal, not a
+        # muse|pi gate error).
+        code, out, err = self.ops(["--model", "x", "--kind", "claude"])
+        self.assertEqual(code, 1)
+        self.assertIn("no doctrine path for --kind claude", err)
+
+    def test_ops_claude_effort_parses_then_doctrine_dies(self):
+        code, out, err = self.ops(["--kind", "claude", "--effort", "medium"])
+        self.assertEqual(code, 1)
+        self.assertIn("no doctrine path for --kind claude", err)
+
+    def test_ops_claude_reasoning_effort_rejected_with_hint(self):
+        code, out, err = self.ops(
+            ["--kind", "claude", "--reasoning-effort", "low"])
+        self.assertEqual(code, 1)
+        self.assertIn("claude uses --effort", err)
+
+    def test_ops_effort_error_names_user_flag(self):
+        code, out, err = self.ops(["--kind", "pi", "--effort", "low"])
+        self.assertEqual(code, 1)
+        self.assertIn("--effort is only supported", err)
+        self.assertNotIn("--reasoning-effort is only supported", err)
+
+    def test_ops_codex_dies_with_doctrine_message(self):
+        code, out, err = self.ops(["--kind", "codex"])
+        self.assertEqual(code, 1)
+        self.assertIn("no doctrine path for --kind codex", err)
+        self.assertFalse(any(c[:2] == ("agent", "start") for c in self.calls))
 
     def test_ops_missing_skill_dir_fails(self):
         with mock.patch.object(self.herd, "ops_skill_dir", lambda: None):
