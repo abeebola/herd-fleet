@@ -113,6 +113,6 @@ Run the suite from the repo root:
 pytest tests/ -q
 ```
 
-That runs 247 tests. If `pytest` is not on your `PATH`, install it for your Python (`pip install pytest` or equivalent) and re-run.
+That runs 247 tests. If `pytest` is not on your `PATH`, install it for your Python (`pip install pytest` or equivalent) and re-run. Path convention: use repo-relative paths in docs and code comments, and `~` or `$HOME` for home directories (never a hardcoded absolute home-directory path).
 
 To pull upstream fixes for the vendored parts: clone herdr-orchestrate fresh, diff its `bin/herd` against ours, and re-apply every `HERD-FLEET`-marked region (roster and `muse` entry, `muse` model defaults, orchestrator identity and session routing). `grep -n HERD-FLEET bin/herd` is the checklist. Known issues and planned hardening for `bin/herd` are tracked in [docs/herd-improvements.md](docs/herd-improvements.md), which is analysis only: nothing in it implies a behavior change until it lands as a reviewed edit.
