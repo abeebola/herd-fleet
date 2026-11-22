@@ -4,7 +4,7 @@ herd-fleet runs a team of coding agents as visible, interruptible tabs in one te
 
 If you have used a task queue that hides its workers, this is the opposite: every worker is a real interactive session in its own tab, and nothing happens where you cannot see it.
 
-The stack is [herdr](https://herdr.dev) (a terminal workspace manager, one Rust binary) plus a small lane CLI (`bin/herd`) and an orchestrator doctrine (a skill). The lane plumbing is adapted from [herdr-orchestrate](https://github.com/alexhooi/herdr-orchestrate) (MIT, see [UPSTREAM-LICENSE](/Users/abeebola/Repos/kodeblox/herd-fleet/UPSTREAM-LICENSE)).
+The stack is [herdr](https://herdr.dev) (a terminal workspace manager, one Rust binary) plus a small lane CLI (`bin/herd`) and an orchestrator doctrine (a skill). The lane plumbing is adapted from [herdr-orchestrate](https://github.com/alexhooi/herdr-orchestrate) (MIT, see [UPSTREAM-LICENSE](UPSTREAM-LICENSE)).
 
 ## Install
 
@@ -25,7 +25,7 @@ Tab-completion for `herd` verbs, `--kind` values, and lane names (bash, and zsh 
 
 Two things bootstrap will not do for you:
 
-- **Model auth.** For `muse`, run `muse login` (browser) or set `META_API_KEY` (bootstrap prints this note; see muse's own login docs). For `pi`, set per-provider keys such as `DEEPSEEK_API_KEY`; see [docs/providers.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/providers.md).
+- **Model auth.** For `muse`, run `muse login` (browser) or set `META_API_KEY` (bootstrap prints this note; see muse's own login docs). For `pi`, set per-provider keys such as `DEEPSEEK_API_KEY`; see [docs/providers.md](docs/providers.md).
 - **Install backends silently against your will.** Set `HERD_FLEET_NO_INSTALL=1` and a missing backend fails with manual install instructions instead.
 
 Prerequisites: `git`, `curl`, and `python3` (3.9 or newer). On Python below 3.11, `herd` still runs but degraded: codex trust pre-seeding (pre-answering the folder-trust dialog so lanes never stall on it) is skipped, which is harmless for `muse`/`pi` lanes. Pass `--install-python` to install a modern Python (Homebrew, otherwise `uv`) instead of running degraded. Choosing the `pi` backend additionally needs node 22.19+ (and npm for bootstrap's install route; installing `pi` by hand via pi.dev/install.sh skips npm but still needs node).
@@ -74,7 +74,7 @@ herd land  <lane>                            # merge-mode landing (a no-op note 
 herd close <lane>                            # retire the tab and worktree
 ```
 
-`spawn` is idempotent: naming a live lane of the same kind in this project re-adopts it (a kind mismatch or a foreign pane is refused, not duplicated). This is also how a fresh session resumes work, from the ledger (herd's per-project record of lanes, `.herd/ledger.json` in the project root). `watch` exits with distinct codes for agent-gone, blocked-on-a-dialog, and timeout, so a stalled lane is never silent. `send --review` routes review findings into a JSON file instead of chat prose, and `triage` splits those findings into handbacks (blocking findings sent back to the lane) versus backlog entries. A run ends with `herd sweep`, a read-only machine-clean check (stray simulators/browsers, listening dev servers, open ledger lanes) that prints one JSON line and exits 4 while anything is still up. A phone reaches the fleet over Telegram: `herd telegram` long-polls a BotFather bot and routes chat to lanes (plus a `notify` sink); see [docs/telegram.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/telegram.md).
+`spawn` is idempotent: naming a live lane of the same kind in this project re-adopts it (a kind mismatch or a foreign pane is refused, not duplicated). This is also how a fresh session resumes work, from the ledger (herd's per-project record of lanes, `.herd/ledger.json` in the project root). `watch` exits with distinct codes for agent-gone, blocked-on-a-dialog, and timeout, so a stalled lane is never silent. `send --review` routes review findings into a JSON file instead of chat prose, and `triage` splits those findings into handbacks (blocking findings sent back to the lane) versus backlog entries. A run ends with `herd sweep`, a read-only machine-clean check (stray simulators/browsers, listening dev servers, open ledger lanes) that prints one JSON line and exits 4 while anything is still up. A phone reaches the fleet over Telegram: `herd telegram` long-polls a BotFather bot and routes chat to lanes (plus a `notify` sink); see [docs/telegram.md](docs/telegram.md).
 
 Work lands in one of three **shipping modes**, set per project with `herd set ship_mode <mode>` (default `scratch`):
 
@@ -82,7 +82,7 @@ Work lands in one of three **shipping modes**, set per project with `herd set sh
 - **merge** — lanes work on `lane/<name>` branches in managed worktrees, and `herd land` merges only after review clears. Good for anything you would hesitate to have edited in place.
 - **pr** — like merge, but `herd land` is only a reminder: the lane itself pushes (`git push -u origin lane/<name>`) and opens the pull request, and the PR review, not herd, is the gate.
 
-Before anything is called done, the orchestrator drives the finished product itself and an independent review lane checks the combined diff; a run ends with a cleanup sweep. The full doctrine lives in the skill at [skills/herdr-fleet/SKILL.md](/Users/abeebola/Repos/kodeblox/herd-fleet/skills/herdr-fleet/SKILL.md); you normally never need to read it, because the orchestrator operates under it.
+Before anything is called done, the orchestrator drives the finished product itself and an independent review lane checks the combined diff; a run ends with a cleanup sweep. The full doctrine lives in the skill at [skills/herdr-fleet/SKILL.md](skills/herdr-fleet/SKILL.md); you normally never need to read it, because the orchestrator operates under it.
 
 ## Providers
 
@@ -95,14 +95,14 @@ Lanes are provider-agnostic: a roster in `bin/herd` maps each herdr agent kind t
 | `claude`, `codex` | Inherited from upstream, not yet verified on this fleet |
 | GLM and others | Roadmap |
 
-Details, model defaults, and how to verify a new provider are in [docs/providers.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/providers.md). Muse-specific lane flags are documented in [docs/muse-lanes.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/muse-lanes.md).
+Details, model defaults, and how to verify a new provider are in [docs/providers.md](docs/providers.md). Muse-specific lane flags are documented in [docs/muse-lanes.md](docs/muse-lanes.md).
 
 ## Project layout
 
 - `bootstrap.sh` — idempotent per-machine setup (backend, herdr, `herd` link, doctrine).
 - `bin/herd` — the lane CLI: spawn, send, watch, triage, land, close, plus `ops` and `status`. Vendored from herdr-orchestrate (MIT); the local changes are the verified `muse` roster entry (plus the neutral `pi` default), `muse` per-role model defaults, trust/approval flags, per-project orchestrator identity, and `--session` routing. `grep -n HERD-FLEET bin/herd` lists every local region.
 - `skills/herdr-fleet/SKILL.md` — the orchestrator doctrine the `ops` tab operates under.
-- `docs/` — [docs/quickstart.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/quickstart.md), [docs/troubleshooting.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/troubleshooting.md), [docs/architecture.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/architecture.md), [docs/mobile-app.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/mobile-app.md), [docs/browser.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/browser.md), plus the provider roster and roadmap, muse lane flags, phone-as-second-terminal SSH access, and the improvement backlog with re-syncing notes.
+- `docs/` — [docs/quickstart.md](docs/quickstart.md), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/architecture.md](docs/architecture.md), [docs/mobile-app.md](docs/mobile-app.md), [docs/browser.md](docs/browser.md), plus the provider roster and roadmap, muse lane flags, phone-as-second-terminal SSH access, and the improvement backlog with re-syncing notes.
 - `tests/` — the `herd` test suite plus bootstrap regression checks.
 
 ## Development and testing
@@ -115,4 +115,4 @@ pytest tests/ -q
 
 That runs 247 tests. If `pytest` is not on your `PATH`, install it for your Python (`pip install pytest` or equivalent) and re-run.
 
-To pull upstream fixes for the vendored parts: clone herdr-orchestrate fresh, diff its `bin/herd` against ours, and re-apply every `HERD-FLEET`-marked region (roster and `muse` entry, `muse` model defaults, orchestrator identity and session routing). `grep -n HERD-FLEET bin/herd` is the checklist. Known issues and planned hardening for `bin/herd` are tracked in [docs/herd-improvements.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/herd-improvements.md), which is analysis only: nothing in it implies a behavior change until it lands as a reviewed edit.
+To pull upstream fixes for the vendored parts: clone herdr-orchestrate fresh, diff its `bin/herd` against ours, and re-apply every `HERD-FLEET`-marked region (roster and `muse` entry, `muse` model defaults, orchestrator identity and session routing). `grep -n HERD-FLEET bin/herd` is the checklist. Known issues and planned hardening for `bin/herd` are tracked in [docs/herd-improvements.md](docs/herd-improvements.md), which is analysis only: nothing in it implies a behavior change until it lands as a reviewed edit.
