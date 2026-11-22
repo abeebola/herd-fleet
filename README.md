@@ -102,7 +102,7 @@ Details, model defaults, and how to verify a new provider are in [docs/providers
 - `bootstrap.sh` — idempotent per-machine setup (backend, herdr, `herd` link, doctrine).
 - `bin/herd` — the lane CLI: spawn, send, watch, triage, land, close, plus `ops` and `status`. Vendored from herdr-orchestrate (MIT); the local changes are the verified `muse` roster entry (plus the neutral `pi` default), `muse` per-role model defaults, trust/approval flags, per-project orchestrator identity, and `--session` routing. `grep -n HERD-FLEET bin/herd` lists every local region.
 - `skills/herdr-fleet/SKILL.md` — the orchestrator doctrine the `ops` tab operates under.
-- `docs/` — provider roster and roadmap, muse lane flags, phone-as-second-terminal SSH access, and the improvement backlog with re-syncing notes.
+- `docs/` — [docs/quickstart.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/quickstart.md), [docs/troubleshooting.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/troubleshooting.md), [docs/architecture.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/architecture.md), [docs/mobile-app.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/mobile-app.md), [docs/browser.md](/Users/abeebola/Repos/kodeblox/herd-fleet/docs/browser.md), plus the provider roster and roadmap, muse lane flags, phone-as-second-terminal SSH access, and the improvement backlog with re-syncing notes.
 - `tests/` — the `herd` test suite plus bootstrap regression checks.
 
 ## Development and testing
