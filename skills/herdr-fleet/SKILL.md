@@ -21,6 +21,7 @@ Preflight once per session:
   screen-read backends do).
 - `herd doctor` — herd-side preflight (server, backend CLIs, skill, keys);
   fix anything not `ready` before spawning.
+- `herd version` — installed harness version (release tag, or commit sha on untagged `main`); paste it into any bug report.
 - **Find the project first.** If the cwd holds no `.herd/` and no spec and
   the brief carries no absolute path, locate the project, then
   `export HERD_PROJECT=<abs>` and run every `herd` command from there.

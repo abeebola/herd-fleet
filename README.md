@@ -30,6 +30,8 @@ Two things bootstrap will not do for you:
 
 Prerequisites: `git`, `curl`, and `python3` (3.9 or newer). On Python below 3.11, `herd` still runs but degraded: codex trust pre-seeding (pre-answering the folder-trust dialog so lanes never stall on it) is skipped, which is harmless for `muse`/`pi` lanes. Pass `--install-python` to install a modern Python (Homebrew, otherwise `uv`) instead of running degraded. Choosing the `pi` backend additionally needs node 22.19+ (and npm for bootstrap's install route; installing `pi` by hand via pi.dev/install.sh skips npm but still needs node).
 
+Pinned installs and rollback: `bootstrap.sh` installs `main` by default; `./bootstrap.sh --version vX.Y.Z` installs (or rolls back to) a release tag, and `herd version` prints what is installed. Full checklist in [docs/releases.md](docs/releases.md).
+
 ## Your first orchestrator
 
 From your project directory, run:
@@ -102,7 +104,7 @@ Details, model defaults, and how to verify a new provider are in [docs/providers
 - `bootstrap.sh` — idempotent per-machine setup (backend, herdr, `herd` link, doctrine).
 - `bin/herd` — the lane CLI: spawn, send, watch, triage, land, close, plus `ops` and `status`. Vendored from herdr-orchestrate (MIT); the local changes are the verified `muse` roster entry (plus the neutral `pi` default), `muse` per-role model defaults, trust/approval flags, per-project orchestrator identity, and `--session` routing. `grep -n HERD-FLEET bin/herd` lists every local region.
 - `skills/herdr-fleet/SKILL.md` — the orchestrator doctrine the `ops` tab operates under.
-- `docs/` — [docs/quickstart.md](docs/quickstart.md), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/architecture.md](docs/architecture.md), [docs/mobile-app.md](docs/mobile-app.md), [docs/browser.md](docs/browser.md), plus the provider roster and roadmap, muse lane flags, phone-as-second-terminal SSH access, and the improvement backlog with re-syncing notes.
+- `docs/` — [docs/quickstart.md](docs/quickstart.md), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/architecture.md](docs/architecture.md), [docs/mobile-app.md](docs/mobile-app.md), [docs/browser.md](docs/browser.md), [docs/releases.md](docs/releases.md), plus the provider roster and roadmap, muse lane flags, phone-as-second-terminal SSH access, and the improvement backlog with re-syncing notes.
 - `tests/` — the `herd` test suite plus bootstrap regression checks.
 
 ## Development and testing

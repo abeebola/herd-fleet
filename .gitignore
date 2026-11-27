@@ -3,3 +3,5 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 .herd/
+# Generated at install time by bootstrap.sh; never hand-edit per release.
+skills/herdr-fleet/VERSION
