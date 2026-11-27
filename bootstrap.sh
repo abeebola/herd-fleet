@@ -10,6 +10,52 @@ SKILL_DIR="$REPO_DIR/skills/herdr-fleet"
 fail() { echo "bootstrap: $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+list_versions() {
+  git -C "$REPO_DIR" tag --list 2>/dev/null | sort
+}
+
+pin_version() {
+  # Check out a released version of this repo in place. "main" returns to
+  # the main branch; anything else must be an existing release tag.
+  local want="$1" tags=""
+  if [ "$want" = "main" ]; then
+    # No local-branch pre-check: on a fresh `clone --branch vX.Y.Z` there
+    # is no refs/heads/main, and plain checkout DWIMs the tracking branch
+    # from origin/main. Only the checkout itself can refuse.
+    git -C "$REPO_DIR" checkout -q main 2>/dev/null \
+      || fail "could not check out 'main' in $REPO_DIR; available versions:
+$(list_versions)"
+    return 0
+  fi
+  if [ -z "${HERD_FLEET_NO_FETCH:-}" ]; then
+    git -C "$REPO_DIR" fetch --tags -q 2>/dev/null || true
+  fi
+  if ! git -C "$REPO_DIR" rev-parse --verify --quiet "refs/tags/$want" >/dev/null; then
+    tags="$(list_versions)"
+    [ -n "$tags" ] || tags="(no tags yet)"
+    fail "unknown version '$want'; available versions:
+$tags"
+  fi
+  git -C "$REPO_DIR" checkout -q "tags/$want" \
+    || fail "could not check out version '$want' in $REPO_DIR"
+}
+
+write_version_file() {
+  # Single source for the installed version: the exact release tag when
+  # HEAD is tagged, else the commit sha (untagged main). Never hand-edit
+  # per release — this file is generated at install time.
+  local ver=""
+  if ver="$(git -C "$REPO_DIR" describe --tags --exact-match HEAD 2>/dev/null)"; then
+    :
+  elif ver="$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null)"; then
+    :
+  else
+    ver="unknown"
+  fi
+  printf '%s\n' "$ver" > "$SKILL_DIR/VERSION"
+  echo "    version: $ver"
+}
+
 install_muse() {
   echo "    installing muse via https://dev.meta.ai/install.sh"
   curl -fsSL https://dev.meta.ai/install.sh | bash
@@ -57,10 +103,14 @@ install_python() {
 }
 usage() {
   cat <<EOF
-Usage: ./bootstrap.sh [--orchestrator muse|pi] [--install-python]
+Usage: ./bootstrap.sh [--orchestrator muse|pi] [--install-python] [--version TAG]
 
 Without --orchestrator and with an interactive terminal, asks which
 backend runs the orchestrator. Without a terminal, defaults to muse.
+
+--version pins the install to a release tag (default: main, no pinning).
+Unknown versions are refused with the available list. Rollback is one
+command: ./bootstrap.sh --version <previous tag>. See docs/releases.md.
 
 herd runs on Python 3.9+; below 3.11 codex trust-seeding is skipped
 (the trust dialog falls through to the handled path instead).
@@ -71,6 +121,8 @@ EOF
 
 ORCHESTRATOR=""
 INSTALL_PYTHON=""
+VERSION_WANT="main"
+if [ $# -gt 0 ]; then ORIG_ARGS=("$@"); else ORIG_ARGS=(); fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --orchestrator)
@@ -79,12 +131,48 @@ while [ $# -gt 0 ]; do
       ORCHESTRATOR="${1#--orchestrator=}"; shift ;;
     --install-python)
       INSTALL_PYTHON=1; shift ;;
+    --version)
+      [ -n "${2:-}" ] || fail "--version requires a value (see --help)"
+      VERSION_WANT="$2"; shift 2 ;;
+    --version=*)
+      VERSION_WANT="${1#--version=}"
+      [ -n "$VERSION_WANT" ] || fail "--version requires a value (see --help)"
+      shift ;;
     -h|--help)
       usage; exit 0 ;;
     *)
       fail "unknown arg $1 (see --help)" ;;
   esac
 done
+
+# Sourcing hatch for tests: load the functions above without running the
+# install. (Tests set HERD_FLEET_SOURCE_ONLY=1 and override REPO_DIR.)
+if [ "${HERD_FLEET_SOURCE_ONLY:-}" = 1 ]; then
+  return 0 2>/dev/null || exit 0
+fi
+
+if [ -z "${HERD_FLEET_PINNED:-}" ] && [ "$VERSION_WANT" != "main" ]; then
+  git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1 \
+    || fail "--version needs a git checkout (run from a cloned herd-fleet repo)"
+  pin_version "$VERSION_WANT"
+  # The checkout may have replaced this file mid-run (the shell reads
+  # scripts incrementally), so re-exec the pinned bootstrap: the pinned
+  # tree's own installer owns the reinstall.
+  filtered=()
+  skip_next=""
+  for a in "${ORIG_ARGS[@]}"; do
+    if [ -n "$skip_next" ]; then skip_next=""; continue; fi
+    case "$a" in
+      --version) skip_next=1 ;;
+      --version=*) ;;
+      *) filtered+=("$a") ;;
+    esac
+  done
+  export HERD_FLEET_PINNED="$VERSION_WANT"
+  # ${arr[@]+"${arr[@]}"}: empty arrays are unbound under set -u on old bash.
+  # shellcheck disable=SC2086
+  exec "$REPO_DIR/bootstrap.sh" ${filtered[@]+"${filtered[@]}"}
+fi
 
 if [ -z "$ORCHESTRATOR" ]; then
   if [ -t 0 ]; then
@@ -186,6 +274,7 @@ esac
 echo "    herd -> $TARGET"
 
 echo "==> 4/4 installing orchestrator doctrine for $ORCHESTRATOR"
+write_version_file
 if [ "$ORCHESTRATOR" = "muse" ]; then
   if ! muse skills install "$SKILL_DIR" --scope user --force; then
     echo "    WARNING: first skill install failed; retrying once..." >&2

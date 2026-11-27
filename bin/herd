@@ -2242,6 +2242,40 @@ def cmd_close(argv):
     print(json.dumps({"ok": True, "lane": lane}))
 
 
+def _git_version(root):
+    """Release tag when HEAD is tagged, else the commit sha, else None."""
+    try:
+        r = subprocess.run(["git", "-C", root, "describe", "--tags",
+                            "--exact-match", "HEAD"],
+                           capture_output=True, text=True, timeout=15)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+        r = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"],
+                           capture_output=True, text=True, timeout=15)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def cmd_version(_argv):
+    """Print the installed harness version: release tag, or commit sha on
+    untagged main. Single source is the VERSION file bootstrap writes at
+    install time; git is the fallback when it is absent."""
+    ver = None
+    skill = ops_skill_dir()
+    if skill is not None:
+        try:
+            with open(os.path.join(skill, "VERSION"), encoding="utf-8") as f:
+                ver = f.read().strip() or None
+        except OSError:
+            ver = None
+        if not ver:
+            ver = _git_version(os.path.dirname(os.path.dirname(skill)))
+    print(ver or "unknown")
+
+
 def cmd_doctor(_argv):
     """Read-only preflight: report what would block a spawn before the
     first lane starts. Always exits 0; gate on the `ready` field."""
@@ -3040,7 +3074,7 @@ CMDS = {"spawn": cmd_spawn, "send": cmd_send, "watch": cmd_watch, "status": cmd_
         "set": cmd_set, "triage": cmd_triage, "land": cmd_land, "close": cmd_close,
         "notify": cmd_notify, "ops": cmd_ops, "doctor": cmd_doctor,
         "adopt": cmd_adopt, "sweep": cmd_sweep, "telegram": cmd_telegram,
-        "browser": cmd_browser}
+        "browser": cmd_browser, "version": cmd_version}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
