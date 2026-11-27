@@ -206,6 +206,65 @@ not `advanced:true` (below), escalate rather than looping. Exit 4 reason
 `idle-no-report` (ready, nothing delivered, never moved — 12 quiet polls)
 means the lane is parked, not slow: read the pane, refocus or resend, then
 re-attach; never re-arm blindly and never nudge it into reporting.
+**Watchdog — the orchestrator never idles with open lanes.** `herd
+watch` is a finite polling process (default timeout 1200s): a watch
+that timed out, exited, or was otherwise orphaned leaves its lane
+reported-but-unconsumed unless something re-arms it. A local toast
+alone is silent when the captain is away — never rely on one. Rules:
+
+- **Re-arm rule (hard ordering, `watch --any`).** First-wins is a
+  transition, not a result: the next action in the same turn is
+  re-attaching a `watch --resume` to every still-open lane — before
+  triage, review-routing, or reporting. `--resume` is a no-op while
+  tokens are unconsumed, and it is the only spelling that returns
+  `already-reported` instead of hanging when a token is already
+  consumed. Single-lane `herd watch` success is simpler: consume the
+  report and route it (triage / review-routing / reporting), re-arming
+  any siblings still open.
+- **Every watch exit is a transition**, each with a named next action:
+  plain success (token observed) → consume the report and route it,
+  re-arming siblings still open; `findings-file` → triage handback per
+  the review matrix; exit 4 `timeout` without `advanced:true` →
+  escalate (self-notify), never loop blindly; `advanced:true` (still
+  moving) → re-arm the watch, never escalate; `idle-no-report` (ready,
+  nothing delivered, never moved — parked, not slow) → read the pane
+  and refocus-or-resend now, never background-and-forget; `superseded`
+  → attach to the newer send's token; `already-reported` (only via
+  `--resume`) → consume the report already in the ledger/pane and route
+  it; `closed` → treat the lane as settled and continue teardown; exit
+  3 dialog → answer it yourself per the dialog rule; exit 2 agent-gone
+  → respawn (idempotent `herd spawn`) and resend.
+- **Don't end a turn on a background shell watch alone (SHOULD).**
+  Pair it with something outside the session lifetime: (1) a cron or
+  launchd poller that keeps checking the ledger, e.g.
+  `*/10 * * * * HERD_PROJECT=<project> herd status >>
+  <project>/.herd/poller.log 2>&1`, so a later session sees what
+  happened; (2) `herd telegram [--session NAME]` running to keep the
+  captain-reachable channel open per `docs/telegram.md`. `herd notify`
+  does not count as orchestrator wakeup: it toasts locally and
+  best-effort pages the captain, but it never re-arms or consumes a
+  reported-but-unconsumed lane — and with no Telegram config the sink
+  is silently disabled. A supervisor verb that re-arms `watch --any`
+  until all named lanes report is explicitly future work, not this
+  pass.
+- **Shorten the silence window.** Structure milestone grants as one
+  send per slice: each `herd send` carries its own single-use token,
+  so each slice completion wakes the orchestrator through a re-watch —
+  never one REPORT-END per multi-hour milestone. Bare pane movement
+  without a token only preserves the timeout `advanced` flag (and the
+  idle-vs-parked distinction); it never completes a watch. The cadence
+  lives in the worker-prompt template below: owner briefs carry a
+  reportable stop per slice.
+- **Milestone state machine.** `herd set <lane> state=` at each
+  transition, in the existing vocabulary: implementing → review →
+  fixing → reviewed → done. `closed` is never set — it is reached only
+  through `herd close`, which owns tab/worktree removal and records
+  `closed_from` for the land gate (`herd land` only accepts reviewed /
+  done / user-review). The orchestrator verifies hands-on before
+  `close`. No turn ends in a non-terminal state without both an armed
+  watch and a resume note (lane, state, next action) the next session
+  can rebuild from.
+
 `--no-nudge` lanes never emit it. On exit 3,
 answer the dialog yourself (`herdr agent send-keys`), confirm the pane
 moved, re-attach — only questions you cannot answer go to the captain:
@@ -241,6 +300,11 @@ Every worker prompt carries:
   strict models drop the token to satisfy it (observed: deepseek-flash
   treated the footer as a conflicting injection). The footer always
   still applies; say so when the brief is strict.
+- Owner milestone grants split into slices with a reportable stop per
+  slice: one `herd send` per slice (each send carries its own
+  single-use token — re-watch after each), so the orchestrator wakes
+  per unit of progress. Bare pane chatter without a token completes no
+  watch (see Watchdog).
 - If the project's rules ask the lane for a read-back first: the
   read-back is the lane's FIRST message, carries NO report token, and
   the lane continues into the brief immediately without waiting for a
@@ -388,6 +452,11 @@ session banner shows the expected backend/model, re-attach a background
 `herd watch <lane> --resume` for every lane in implementing/review/fixing
 (tokens persist in the ledger, and consumed tokens return
 `already-reported`), and pick up the review obligations the states imply.
+Refocus (`herd send <lane> --refocus`) only lanes that have a recorded
+brief AND show compaction/drift evidence — adopted lanes record no
+brief, review prompts deliberately write none, and resending onto a
+healthy working lane double-queues. The default resume path stays:
+idempotent spawn-adopt, session-banner check, then `watch --resume`.
 Never re-send a slice a live lane already has.
 
 ## Teardown
