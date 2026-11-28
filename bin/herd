@@ -160,6 +160,12 @@ KIND_ARGS = {
 MUSE_WONDER_MODEL = "muse-wonder-1.0"
 MUSE_IMPL_MODEL = "muse-spark-1.3-contributor"
 MUSE_DEFAULT_MODEL = MUSE_IMPL_MODEL
+# Orchestrator-only default: the ops pane does the hardest reasoning
+# (routing, triage, review arbitration, deadlock diagnosis) and launches
+# at xhigh. Lane defaults stay on KIND_ARGS["muse"] (high); only cmd_ops
+# applies this constant.
+OPS_MUSE_DEFAULT_EFFORT = "xhigh"
+# Provenance: the pre-xhigh baked default was "high" (KIND_ARGS["muse"]).
 
 
 def muse_lane_model(lane):
@@ -1463,19 +1469,38 @@ def cmd_ops(argv):
     # original invocation had. The last effective launch is remembered per
     # ops name; current argv always wins outright. The project default
     # (ledger muse_model) outranks remembered history, so memory fills only
-    # the model gap when no project default exists; effort and extras have
-    # no ledger level, so memory fills those gaps outright. A record from
-    # another kind never applies (native extras are kind-specific).
+    # the model gap when no project default exists. Extras have no ledger
+    # level, so memory fills that gap outright; effort replays only when
+    # the record marks it explicit (or is a legacy record holding a tier —
+    # pre-change defaults were recorded as null, so any legacy tier is an
+    # explicit choice). Implicit markers and null efforts never replay, and
+    # the new default applies. A record from another kind never applies
+    # (native extras are kind-specific).
     recorded = load_ops_memory().get(ops_name, {})
+    effort_explicit = effort is not None
     if recorded.get("kind") == kind:
         if model is None and (kind != "muse"
                               or not load().get("muse_model")):
             model = recorded.get("model")
         if effort is None:
-            effort = recorded.get("effort")
+            rec_effort = recorded.get("effort")
+            if rec_effort is not None:
+                if recorded.get("effort_explicit"):
+                    effort = rec_effort
+                    effort_explicit = True
+                elif "effort_explicit" not in recorded:
+                    # Legacy record with no marker: pre-change defaults
+                    # were recorded as null, so any tier here — including
+                    # the old baked default high — is an explicit choice
+                    # and replays (migrating to a marked record on the
+                    # next remember_launch).
+                    effort = rec_effort
+                    effort_explicit = True
+                # An explicit False marker means implicit: never replay.
         if not saw_ddash:
             extra = list(recorded.get("extra") or [])
     launch_rec = {"kind": kind, "model": model, "effort": effort,
+                  "effort_explicit": effort_explicit,
                   "extra": list(extra)}
 
     def remember_launch():
@@ -1528,15 +1553,19 @@ def cmd_ops(argv):
     kargs = list(KIND_ARGS.get(kind, []))
     model_req = None
     if kind == "muse":
-        # Orchestrator default: ledger muse_model, else Spark contributor
-        # at high effort (KIND_ARGS bakes the effort). An explicit --model
-        # replaces the default; the contributor pin follows the Wonder
-        # model itself, so an explicit Wonder route gets it too.
+        # Orchestrator default: ledger muse_model, else Spark contributor,
+        # at xhigh effort (this branch upgrades the baked KIND_ARGS high;
+        # KIND_ARGS itself stays high for lanes). An explicit
+        # --reasoning-effort wins outright (replace, never duplicate);
+        # an explicit --model replaces the default; the contributor pin
+        # follows the Wonder model itself, so an explicit Wonder route
+        # gets it too.
         ops_model = (model if model is not None
                      else load().get("muse_model") or MUSE_DEFAULT_MODEL)
         kargs = _with_flag(kargs, "--model", ops_model)
-        if effort is not None:
-            kargs = _with_flag(kargs, "--reasoning-effort", effort)
+        kargs = _with_flag(kargs, "--reasoning-effort",
+                           effort if effort is not None
+                           else OPS_MUSE_DEFAULT_EFFORT)
         if ops_model == MUSE_WONDER_MODEL:
             kargs = _with_flag(kargs, "--contributor-mode", "on")
         kargs.append(OPS_PROMPT)

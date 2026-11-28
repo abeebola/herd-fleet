@@ -67,14 +67,14 @@ class OpsTests(HerdBase):
         # Per-project identity: the agent is named for this project, not
         # the global "ops" (two same-basename projects must not collide).
         self.assertEqual(call[2], self.herd.ops_agent_name())
-        # Orchestrator default: spark contributor, high effort. An explicit
+        # Orchestrator default: spark contributor, xhigh effort. An explicit
         # Wonder route pins contributor mode; the Spark default needs no flag.
         self.assertEqual(call.count("--model"), 1)
         self.assertEqual(call[call.index("--model") + 1],
                          "muse-spark-1.3-contributor")
         self.assertNotIn("--contributor-mode", call)
         self.assertEqual(call.count("--reasoning-effort"), 1)
-        self.assertEqual(call[call.index("--reasoning-effort") + 1], "high")
+        self.assertEqual(call[call.index("--reasoning-effort") + 1], "xhigh")
         prompt = call[-1]
         self.assertIn("herdr-fleet skill", prompt)
         self.assertIn("preflight", prompt)
@@ -712,6 +712,56 @@ class OpsRestartRecoveryTests(HerdBase):
                          "muse-spark-1.3-contributor")
         self.assertNotIn("--contributor-mode", call)
         self.assertIn("--fresh", call)
+
+    def test_legacy_bare_high_replays_as_explicit(self):
+        # Pre-change defaults were recorded as null, so a legacy bare
+        # "high" with no explicit marker can only be an explicit
+        # `--reasoning-effort high` choice: it still replays. (An earlier
+        # revision of this test asserted the opposite — that bare high is
+        # an old implicit default upgrading to xhigh — but that invariant
+        # is unproducible by the pre-change recorder, which wrote None on
+        # default launches. Owner call: the mistaken-premise version is
+        # replaced, not kept as a migration, because no real legacy record
+        # can hold an implicit high.)
+        self.herd.save_ops_memory("custom", {
+            "kind": "muse", "model": None, "effort": "high", "extra": []})
+        self.restart()
+        code, _, err = self.ops(["--name", "custom"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(call[call.index("--reasoning-effort") + 1],
+                         "high")
+
+    def test_explicit_high_memory_still_replays(self):
+        # An explicitly chosen high, once recorded with its marker, is
+        # still replayed (legacy bare high above is what is ignored).
+        self.herd.save_ops_memory("custom", {
+            "kind": "muse", "model": None, "effort": "high",
+            "effort_explicit": True, "extra": []})
+        self.restart()
+        code, _, err = self.ops(["--name", "custom"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(call[call.index("--reasoning-effort") + 1],
+                         "high")
+
+    def test_implicit_launch_remembers_implicit(self):
+        # A launch with no explicit flag stays on the new default across
+        # a restart instead of pinning any remembered implicit tier.
+        code, _, err = self.ops(["--name", "custom"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--reasoning-effort") + 1],
+                         "xhigh")
+        self.restart()
+        code, _, err = self.ops(["--name", "custom"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(call[call.index("--reasoning-effort") + 1],
+                         "xhigh")
 
     def test_live_agents_ignores_kindless_stale_records(self):
         self.agents["ghost"] = {"name": "ghost", "pane_id": "p9",
