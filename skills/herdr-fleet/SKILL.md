@@ -109,7 +109,8 @@ replaces the default outright. An explicit `--model muse-wonder-1.0`
 pins `--contributor-mode on` (the contributor tier, pinned at launch —
 never left to the saved setting).
 Tiers: `--reasoning-effort low|high` (full range: none minimal
-low medium high xhigh max ultra; default high). Trust/approvals:
+low medium high xhigh max ultra; lanes default high, orchestrator
+`herd ops` defaults xhigh). Trust/approvals:
 `--trust-workspace` (required — without it the lane blocks on a trust
 dialog), `--disable-approval` (drop it to fail closed on approval
 dialogs), `--disable-sandbox` (required — the daemon socket sits
