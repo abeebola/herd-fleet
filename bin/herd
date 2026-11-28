@@ -165,14 +165,7 @@ MUSE_DEFAULT_MODEL = MUSE_IMPL_MODEL
 # at xhigh. Lane defaults stay on KIND_ARGS["muse"] (high); only cmd_ops
 # applies this constant.
 OPS_MUSE_DEFAULT_EFFORT = "xhigh"
-# The pre-xhigh baked default was "high" (KIND_ARGS["muse"]), but the
-# pre-change recorder wrote raw effort — None on default launches — so a
-# legacy ops.json holding "high" with no explicit marker can only be an
-# explicit `--reasoning-effort high` choice, and it replays like any other
-# recorded tier. Nobody who never chose is pinned: their record holds
-# null and the new default (xhigh) applies. Kept to name the old baked
-# value for provenance.
-LEGACY_OPS_IMPLICIT_EFFORT = "high"
+# Provenance: the pre-xhigh baked default was "high" (KIND_ARGS["muse"]).
 
 
 def muse_lane_model(lane):
