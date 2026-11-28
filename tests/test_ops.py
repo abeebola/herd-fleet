@@ -713,9 +713,16 @@ class OpsRestartRecoveryTests(HerdBase):
         self.assertNotIn("--contributor-mode", call)
         self.assertIn("--fresh", call)
 
-    def test_legacy_implicit_high_does_not_pin_below_new_default(self):
-        # Old implicit default (high, recorded with no explicit marker)
-        # must not pin the orchestrator below the new xhigh default.
+    def test_legacy_bare_high_replays_as_explicit(self):
+        # Pre-change defaults were recorded as null, so a legacy bare
+        # "high" with no explicit marker can only be an explicit
+        # `--reasoning-effort high` choice: it still replays. (An earlier
+        # revision of this test asserted the opposite — that bare high is
+        # an old implicit default upgrading to xhigh — but that invariant
+        # is unproducible by the pre-change recorder, which wrote None on
+        # default launches. Owner call: the mistaken-premise version is
+        # replaced, not kept as a migration, because no real legacy record
+        # can hold an implicit high.)
         self.herd.save_ops_memory("custom", {
             "kind": "muse", "model": None, "effort": "high", "extra": []})
         self.restart()
@@ -724,7 +731,7 @@ class OpsRestartRecoveryTests(HerdBase):
         call = self.start_call()
         self.assertEqual(call.count("--reasoning-effort"), 1)
         self.assertEqual(call[call.index("--reasoning-effort") + 1],
-                         "xhigh")
+                         "high")
 
     def test_explicit_high_memory_still_replays(self):
         # An explicitly chosen high, once recorded with its marker, is

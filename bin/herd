@@ -165,12 +165,13 @@ MUSE_DEFAULT_MODEL = MUSE_IMPL_MODEL
 # at xhigh. Lane defaults stay on KIND_ARGS["muse"] (high); only cmd_ops
 # applies this constant.
 OPS_MUSE_DEFAULT_EFFORT = "xhigh"
-# Pre-xhigh implicit default, baked via KIND_ARGS["muse"]. A legacy
-# ops.json holding exactly this with no explicit marker is an old
-# implicit default, never replayed — otherwise it would pin the
-# orchestrator below the new default. Any other legacy tier could only
-# have come from an explicit choice, so it still replays (and migrates
-# to an explicit record on the next remember_launch).
+# The pre-xhigh baked default was "high" (KIND_ARGS["muse"]), but the
+# pre-change recorder wrote raw effort — None on default launches — so a
+# legacy ops.json holding "high" with no explicit marker can only be an
+# explicit `--reasoning-effort high` choice, and it replays like any other
+# recorded tier. Nobody who never chose is pinned: their record holds
+# null and the new default (xhigh) applies. Kept to name the old baked
+# value for provenance.
 LEGACY_OPS_IMPLICIT_EFFORT = "high"
 
 
@@ -1475,9 +1476,13 @@ def cmd_ops(argv):
     # original invocation had. The last effective launch is remembered per
     # ops name; current argv always wins outright. The project default
     # (ledger muse_model) outranks remembered history, so memory fills only
-    # the model gap when no project default exists; effort and extras have
-    # no ledger level, so memory fills those gaps outright. A record from
-    # another kind never applies (native extras are kind-specific).
+    # the model gap when no project default exists. Extras have no ledger
+    # level, so memory fills that gap outright; effort replays only when
+    # the record marks it explicit (or is a legacy record holding a tier —
+    # pre-change defaults were recorded as null, so any legacy tier is an
+    # explicit choice). Implicit markers and null efforts never replay, and
+    # the new default applies. A record from another kind never applies
+    # (native extras are kind-specific).
     recorded = load_ops_memory().get(ops_name, {})
     effort_explicit = effort is not None
     if recorded.get("kind") == kind:
@@ -1491,12 +1496,13 @@ def cmd_ops(argv):
                     effort = rec_effort
                     effort_explicit = True
                 elif "effort_explicit" not in recorded:
-                    # Legacy record with no marker: the old implicit
-                    # default (high) never replays; any other tier
-                    # must have been explicit, so it still replays.
-                    if rec_effort != LEGACY_OPS_IMPLICIT_EFFORT:
-                        effort = rec_effort
-                        effort_explicit = True
+                    # Legacy record with no marker: pre-change defaults
+                    # were recorded as null, so any tier here — including
+                    # the old baked default high — is an explicit choice
+                    # and replays (migrating to a marked record on the
+                    # next remember_launch).
+                    effort = rec_effort
+                    effort_explicit = True
                 # An explicit False marker means implicit: never replay.
         if not saw_ddash:
             extra = list(recorded.get("extra") or [])
