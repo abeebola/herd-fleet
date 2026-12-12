@@ -38,6 +38,14 @@ class HerdBase(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"HOME": str(root / "home")})
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Machine config (herd config) resolves $XDG_CONFIG_HOME at call
+        # time, ahead of ~/.config — drop it so the per-test HOME above
+        # governs every test, never the developer machine's real config.
+        sentinel = object()
+        saved_xdg = os.environ.pop("XDG_CONFIG_HOME", sentinel)
+        if saved_xdg is not sentinel:
+            self.addCleanup(os.environ.__setitem__,
+                            "XDG_CONFIG_HOME", saved_xdg)
         self.repo = make_repo(root / "proj")
         self.herd = load_herd()
         # revision only matters to watch quiet-detection; tests opt in

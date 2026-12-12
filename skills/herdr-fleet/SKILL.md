@@ -119,8 +119,11 @@ Transcript fallback: `muse export`. Skill install:
 `muse skills install --scope user` (bootstrap does this).
 
 **pi.** Models: `--model provider/id`, provider inferred from the prefix
-(verified: `--model deepseek/deepseek-flash`); thinking: `--thinking
-off|minimal|low|medium|high|xhigh|max`; trust: `--approve`. Auth rides
+(verified: `--model deepseek/deepseek-flash`); machine-wide defaults via
+`herd config set pi_model|ops_model <id>` (`~/.config/herd/config.json`),
+overridable per project with `herd set pi_model|ops_model <id>` —
+explicit `--model` still wins (see `docs/providers.md`); thinking:
+`--thinking off|minimal|low|medium|high|xhigh|max`; trust: `--approve`. Auth rides
 env vars (`DEEPSEEK_API_KEY`, …) or `~/.pi/agent/auth.json` (`"key":
 "!command"` for keychain-backed keys — never a literal key in a file).
 Transcript fallback: the lane's session file, or ask the lane to write

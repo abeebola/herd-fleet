@@ -368,6 +368,79 @@ def save_ops_memory(name, rec):
         os.replace(tmp, ops_memory_path())
 
 
+# HERD-FLEET: machine-wide model defaults (one JSON file for the whole
+# machine, never per project): config.json under $XDG_CONFIG_HOME/herd/
+# or ~/.config/herd/. Keys: ops_model (pi orchestrator default) and
+# pi_model (pi lane default). The path is resolved at call time from the
+# environment — never frozen at import — so a relocated HOME/XDG (tests
+# patch HOME per test) reads the right file. Missing or corrupt reads
+# as empty and never blocks spawn/ops, mirroring load_ops_memory.
+MACHINE_CONFIG_KEYS = ("ops_model", "pi_model")
+
+
+def machine_config_path():
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = xdg if xdg else os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "herd", "config.json")
+
+
+def load_machine_config():
+    """Machine defaults dict. Missing or corrupt means {}, never a
+    refused start (same posture as load_ops_memory)."""
+    try:
+        with open(machine_config_path()) as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError, ValueError):
+        return {}
+
+
+def machine_model(key):
+    """Machine default for key, or None when unset/empty/non-string."""
+    value = load_machine_config().get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def save_machine_config(cfg):
+    """Atomic owner-only write, like save()/save_ops_memory()."""
+    path = machine_config_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(cfg, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def cmd_config(argv):
+    # HERD-FLEET: set/get machine-wide model defaults (see
+    # machine_config_path). Per-project overrides ride `herd set`.
+    if not argv or argv[0].startswith("-"):
+        die("usage: herd config set ops_model|pi_model <id> | "
+            "herd config get ops_model|pi_model")
+    if argv[0] == "set":
+        if len(argv) < 2 or argv[1] not in MACHINE_CONFIG_KEYS:
+            die("usage: herd config set ops_model|pi_model <id>")
+        key = argv[1]
+        if len(argv) < 3 or not argv[2]:
+            die(f"{key} requires a value")
+        cfg = load_machine_config()
+        cfg[key] = argv[2]
+        save_machine_config(cfg)
+        print(json.dumps({"ok": True, "key": key, "value": argv[2]}))
+        return
+    if argv[0] == "get":
+        if len(argv) != 2 or argv[1] not in MACHINE_CONFIG_KEYS:
+            die("usage: herd config get ops_model|pi_model")
+        print(json.dumps({"ok": True, "key": argv[1],
+                          "value": machine_model(argv[1])}))
+        return
+    die("usage: herd config set ops_model|pi_model <id> | "
+        "herd config get ops_model|pi_model")
+
+
 SERVER_BOOT_TIMEOUT = 15  # seconds to wait for a booted server to answer
 
 
@@ -1103,6 +1176,14 @@ def cmd_spawn(argv):
         # already won above. The contributor pin below still follows
         # the effective model itself, never the ledger on its own.
         spawn_model = load().get("muse_model") or muse_lane_model(lane)
+    if kind == "pi" and spawn_model is None:
+        # HERD-FLEET: pi lane default cascade — explicit --model wins
+        # outright, then the reclaim-recorded lane model (filled above
+        # from the old record), then project ledger pi_model, then
+        # machine pi_model, then none. Setting spawn_model here makes
+        # the defaulted model ride kargs, the banner check, and the
+        # ledger lane-model record exactly like an explicit one.
+        spawn_model = load().get("pi_model") or machine_model("pi_model")
     kargs = KIND_ARGS.get(kind, []) + list(extra)
     if kind == "muse":
         # The muse route replaces any baked/extra --model or effort pair
@@ -1478,6 +1559,13 @@ def cmd_ops(argv):
     # (native extras are kind-specific).
     recorded = load_ops_memory().get(ops_name, {})
     effort_explicit = effort is not None
+    # HERD-FLEET: pi ops default cascade — explicit --model wins, then
+    # project ledger ops_model, then machine ops_model, then the
+    # ops-memory replay below, then none. Resolving the defaults here
+    # (before the replay) is what makes them outrank remembered
+    # history, the same way ledger muse_model does for muse ops.
+    if kind == "pi" and model is None:
+        model = load().get("ops_model") or machine_model("ops_model")
     if recorded.get("kind") == kind:
         if model is None and (kind != "muse"
                               or not load().get("muse_model")):
@@ -2009,7 +2097,8 @@ def cmd_status(_argv):
 
 def cmd_set(argv):
     if not argv or argv[0].startswith("-"):
-        die("usage: herd set muse_model <id> | ship_mode <mode> | "
+        die("usage: herd set muse_model <id> | pi_model <id> | "
+            "ops_model <id> | ship_mode <mode> | "
             "<lane> <key=value> ...")
 
     def apply(led):
@@ -2019,6 +2108,15 @@ def cmd_set(argv):
             if len(argv) < 2 or not argv[1]:
                 die("muse_model requires a value")
             led["muse_model"] = argv[1]
+            return
+        # HERD-FLEET: project overrides for the pi defaults — pi_model
+        # (pi lanes) and ops_model (pi orchestrator) are ledger
+        # top-level keys like muse_model, outranking the machine-wide
+        # config; an empty value dies exactly like muse_model.
+        if argv[0] in ("pi_model", "ops_model"):
+            if len(argv) < 2 or not argv[1]:
+                die(f"{argv[0]} requires a value")
+            led[argv[0]] = argv[1]
             return
         if argv[0] == "ship_mode":
             if len(argv) < 2 or not argv[1]:
@@ -2333,6 +2431,25 @@ def cmd_doctor(_argv):
     key = bool(os.environ.get("DEEPSEEK_API_KEY"))
     check("deepseek_key", key,
           "set" if key else "DEEPSEEK_API_KEY unset (DeepSeek lanes need it)")
+    # HERD-FLEET: informational only — whether machine/project pi
+    # defaults are configured. Never gates ready, and a corrupt ledger
+    # reads as no project defaults rather than dying (load() would).
+    mcfg = load_machine_config()
+    for mkey in ("pi_model", "ops_model"):
+        mval = mcfg.get(mkey) if isinstance(mcfg.get(mkey), str) else ""
+        check(f"machine_{mkey}", bool(mval),
+              mval or f"machine {mkey} not configured (optional)")
+    try:
+        with open(LEDGER) as f:
+            pled = json.load(f)
+        if not isinstance(pled, dict):
+            pled = {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        pled = {}
+    for pkey in ("pi_model", "ops_model"):
+        pval = pled.get(pkey) if isinstance(pled.get(pkey), str) else ""
+        check(f"project_{pkey}", bool(pval),
+              pval or f"project {pkey} not configured (optional)")
     ready = bool(binary and up and any(backends.values()) and skill)
     print(json.dumps({"ok": True, "ready": ready, "checks": checks}))
 
@@ -3100,7 +3217,8 @@ def cmd_telegram(argv):
 
 
 CMDS = {"spawn": cmd_spawn, "send": cmd_send, "watch": cmd_watch, "status": cmd_status,
-        "set": cmd_set, "triage": cmd_triage, "land": cmd_land, "close": cmd_close,
+        "set": cmd_set, "config": cmd_config, "triage": cmd_triage,
+        "land": cmd_land, "close": cmd_close,
         "notify": cmd_notify, "ops": cmd_ops, "doctor": cmd_doctor,
         "adopt": cmd_adopt, "sweep": cmd_sweep, "telegram": cmd_telegram,
         "browser": cmd_browser, "version": cmd_version}
