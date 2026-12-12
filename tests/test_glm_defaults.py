@@ -157,6 +157,37 @@ class MachineConfigSurface(GlmDefaultsBase):
         path.write_text('["pi_model"]')
         self.assertEqual(self.herd.load_machine_config(), {})
 
+    def test_set_trailing_junk_dies_with_usage(self):
+        # glm-config-set-validation-gaps: set requires exactly one
+        # value, like get requires exactly one key.
+        code, _, err = self.config(["set", "pi_model", MACHINE, "junk"])
+        self.assertEqual(code, 1)
+        self.assertIn("usage", err)
+        code, out, _ = self.config(["get", "pi_model"])
+        self.assertEqual(code, 0)
+        self.assertIsNone(json.loads(out)["value"])
+
+    def test_set_dash_and_blank_values_die(self):
+        # glm-config-set-validation-gaps: '--bogus' / ' ' must never be
+        # stored as a model id that rides every later launch.
+        for bad in ("--bogus", " ", "   "):
+            code, _, err = self.config(["set", "pi_model", bad])
+            self.assertEqual(code, 1, bad)
+            self.assertIn("pi_model requires a value", err)
+            self.assertNotIn("Traceback", err)
+        code, out, _ = self.config(["get", "pi_model"])
+        self.assertIsNone(json.loads(out)["value"])
+
+    def test_set_when_config_path_is_directory_dies_cleanly(self):
+        # glm-config-set-isdir-traceback: an unreplaceable config path
+        # dies with the path and reason, never a raw traceback.
+        self.machine_path().mkdir(parents=True)
+        code, _, err = self.config(["set", "pi_model", MACHINE])
+        self.assertEqual(code, 1)
+        self.assertIn("cannot write machine config", err)
+        self.assertIn(str(self.machine_path()), err)
+        self.assertNotIn("Traceback", err)
+
 
 class ProjectSetSurface(GlmDefaultsBase):
     def test_set_pi_and_ops_model_store_ledger_keys(self):
@@ -179,6 +210,23 @@ class ProjectSetSurface(GlmDefaultsBase):
                 code, _, err = self.run_cmd(self.herd.cmd_set, argv)
                 self.assertEqual(code, 1, argv)
                 self.assertIn(f"{key} requires a value", err)
+
+    def test_set_pi_ops_model_validation_gaps_die(self):
+        # glm-config-set-validation-gaps (cmd_set side): trailing junk,
+        # dash-leading and blank values die like `herd config set`.
+        self.write_ledger({"ship_mode": "scratch", "lanes": {}})
+        for argv in (["pi_model", PROJECT, "junk"],
+                     ["ops_model", MACHINE, "junk"]):
+            code, _, err = self.run_cmd(self.herd.cmd_set, argv)
+            self.assertEqual(code, 1, argv)
+            self.assertIn("usage", err)
+        for argv in (["pi_model", "--bogus"], ["ops_model", " "]):
+            code, _, err = self.run_cmd(self.herd.cmd_set, argv)
+            self.assertEqual(code, 1, argv)
+            self.assertIn("requires a value", err)
+        led = self.read_ledger()
+        self.assertNotIn("pi_model", led)
+        self.assertNotIn("ops_model", led)
 
 
 class PiSpawnCascade(GlmDefaultsBase):
@@ -227,6 +275,56 @@ class PiSpawnCascade(GlmDefaultsBase):
         self.assertNotIn("model", result)
         self.assertNotIn("model", self.read_ledger()["lanes"]["lane"])
 
+    def test_spawn_extras_model_beats_defaults(self):
+        # glm-spawn-extras-model-loses-to-default: a --model in extras
+        # is the user's explicit route and must not be overridden by
+        # the appended project/machine default.
+        self.set_machine("pi_model", MACHINE)
+        self.write_ledger({"ship_mode": "scratch", "lanes": {},
+                           "pi_model": PROJECT})
+        code, out, err = self.spawn(
+            ["lane", "--kind", "pi", "--", "--model", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], EXPLICIT)
+        self.assertNotIn(MACHINE, call)
+        self.assertNotIn(PROJECT, call)
+        self.assertTrue(json.loads(out)["model_verified"])
+
+    def test_spawn_nonstring_project_model_falls_to_machine(self):
+        # glm-project-model-not-type-checked: pi_model: 123 in a
+        # hand-edited ledger must not crash argv/banner after start.
+        self.set_machine("pi_model", MACHINE)
+        self.write_ledger({"ship_mode": "scratch", "lanes": {},
+                           "pi_model": 123})
+        code, out, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--model") + 1], MACHINE)
+        self.assertEqual(json.loads(out)["model"], MACHINE)
+
+    def test_spawn_empty_reclaim_model_falls_to_machine(self):
+        # glm-project-model-not-type-checked: a recorded '' model must
+        # fall through to defaults, never launch --model ''.
+        self.set_machine("pi_model", MACHINE)
+        self.write_ledger({
+            "ship_mode": "scratch",
+            "lanes": {"lane": {"kind": "pi", "pane": "p9", "tab": "t9",
+                               "cwd": str(self.repo), "state": "queued",
+                               "ours": True, "model": "", "extra": []}}})
+        self.tabs = [{"tab_id": "t9", "label": "lane", "number": 3}]
+        self.panes = [{"pane_id": "p9", "tab_id": "t9",
+                       "cwd": str(self.repo)}]
+        code, out, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out).get("reclaimed"))
+        call = self.start_call()
+        self.assertIn(MACHINE, call)
+        self.assertNotIn("", call)
+        self.assertEqual(self.read_ledger()["lanes"]["lane"]["model"],
+                         MACHINE)
+
     def test_spawn_corrupt_machine_config_falls_back_silently(self):
         path = self.machine_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -256,6 +354,69 @@ class PiSpawnCascade(GlmDefaultsBase):
         self.assertNotIn(MACHINE, call)
         self.assertEqual(self.read_ledger()["lanes"]["lane"]["model"],
                          REMEMBERED)
+
+
+class PiAdoptCascade(GlmDefaultsBase):
+    """glm-adopt-skips-defaults: re-spawning a live pi lane (adopt)
+    resolves the same cascade as a launch, exactly like explicit."""
+
+    def setUp(self):
+        super().setUp()
+        self.live = {"lane": {"name": "lane", "agent": "pi",
+                              "pane_id": "p9", "tab_id": "t9",
+                              "cwd": str(self.repo)}}
+        patcher = mock.patch.object(self.herd, "live_agents",
+                                    lambda: self.live)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write_lane_rec(self, **led_extra):
+        led = {"ship_mode": "scratch",
+               "lanes": {"lane": {"kind": "pi", "pane": "p9", "tab": "t9",
+                                  "cwd": str(self.repo),
+                                  "state": "queued", "ours": True}}}
+        led.update(led_extra)
+        self.write_ledger(led)
+
+    def test_adopt_records_machine_default(self):
+        self.set_machine("pi_model", MACHINE)
+        self.write_lane_rec()
+        code, out, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result["adopted"])
+        self.assertEqual(self.read_ledger()["lanes"]["lane"]["model"],
+                         MACHINE)
+        self.assertFalse(any(c[:2] == ("agent", "start")
+                             for c in self.calls))
+
+    def test_adopt_project_beats_machine(self):
+        self.set_machine("pi_model", MACHINE)
+        self.write_lane_rec(pi_model=PROJECT)
+        code, out, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.read_ledger()["lanes"]["lane"]["model"],
+                         PROJECT)
+
+    def test_adopt_recorded_beats_project_and_machine(self):
+        self.set_machine("pi_model", MACHINE)
+        self.write_lane_rec(pi_model=PROJECT)
+        led = self.read_ledger()
+        led["lanes"]["lane"]["model"] = REMEMBERED
+        self.write_ledger(led)
+        code, out, err = self.spawn(["lane", "--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.read_ledger()["lanes"]["lane"]["model"],
+                         REMEMBERED)
+
+    def test_adopt_explicit_still_wins(self):
+        self.set_machine("pi_model", MACHINE)
+        self.write_lane_rec(pi_model=PROJECT)
+        code, out, err = self.spawn(
+            ["lane", "--kind", "pi", "--model", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.read_ledger()["lanes"]["lane"]["model"],
+                         EXPLICIT)
 
 
 class PiOpsCascade(GlmDefaultsBase):
@@ -316,6 +477,34 @@ class PiOpsCascade(GlmDefaultsBase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("--model", self.start_call())
 
+    def test_ops_nonstring_project_model_falls_to_machine(self):
+        # glm-project-model-not-type-checked (ops side): ops_model: 123
+        # must fall through to the machine default, never reach argv.
+        self.set_machine("ops_model", MACHINE)
+        self.write_ledger({"ship_mode": "scratch", "lanes": {},
+                           "ops_model": 123})
+        code, out, err = self.ops(["--kind", "pi"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call[call.index("--model") + 1], MACHINE)
+        self.assertNotIn(123, call)
+
+    def test_ops_resolved_model_rides_after_extras(self):
+        # glm-ops-extras-model-mismatch: the resolved model is placed
+        # after extras (last-wins), so the model pi runs, the banner
+        # check, and the remembered launch all agree on it.
+        self.set_machine("ops_model", MACHINE)
+        code, out, err = self.ops(
+            ["--kind", "pi", "--", "--model", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 2)
+        self.assertEqual(call[-2:], ("--model", MACHINE))
+        self.assertLess(call.index(EXPLICIT), len(call) - 2)
+        self.assertTrue(json.loads(out)["model_verified"])
+        mem = json.loads((self.repo / ".herd" / "ops.json").read_text())
+        self.assertEqual(mem[self.herd.ops_agent_name()]["model"], MACHINE)
+
 
 class DoctorDefaults(GlmDefaultsBase):
     def doctor(self):
@@ -361,6 +550,20 @@ class DoctorDefaults(GlmDefaultsBase):
         for name in ("machine_pi_model", "machine_ops_model",
                      "project_pi_model", "project_ops_model"):
             self.assertFalse(self.check(result, name)["ok"], name)
+
+    def test_doctor_invalid_utf8_ledger_still_ready(self):
+        # glm-doctor-utf8-ledger-crash: doctor always exits 0; a
+        # non-UTF-8 ledger reads as no project defaults, no traceback.
+        ledger = Path(self.herd.LEDGER)
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_bytes(b"\xff\xfe{bad utf8")
+        code, out, err = self.doctor()
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Traceback", err)
+        result = json.loads(out)
+        self.assertTrue(result["ready"])
+        self.assertFalse(self.check(result, "project_pi_model")["ok"])
+        self.assertFalse(self.check(result, "project_ops_model")["ok"])
 
 
 if __name__ == "__main__":

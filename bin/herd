@@ -395,23 +395,50 @@ def load_machine_config():
         return {}
 
 
-def machine_model(key):
-    """Machine default for key, or None when unset/empty/non-string."""
-    value = load_machine_config().get(key)
+def _clean_model(value):
+    """A recorded/configured model id worth using, or None: non-empty
+    strings only. Hand-edited ledgers/memory can hold anything (123,
+    ""), and an unusable value must fall through to the next cascade
+    level instead of crashing argv construction or launching pi with
+    --model ''."""
     return value if isinstance(value, str) and value else None
 
 
+def _extras_model(args):
+    """The last --model/-m value carried in extras-style args, or None —
+    the same last-wins scan the banner check uses over kargs."""
+    found = None
+    for j, a in enumerate(args or []):
+        if a in ("--model", "-m") and j + 1 < len(args):
+            found = args[j + 1]
+    return _clean_model(found)
+
+
+def machine_model(key):
+    """Machine default for key, or None when unset/empty/non-string."""
+    return _clean_model(load_machine_config().get(key))
+
+
 def save_machine_config(cfg):
-    """Atomic owner-only write, like save()/save_ops_memory()."""
+    """Atomic owner-only write, like save()/save_ops_memory(). A write
+    failure (e.g. config.json is a directory) dies cleanly with the
+    path and reason — never a raw traceback from os.replace."""
     path = machine_config_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(cfg, f, indent=1)
-        f.flush()
-        os.fsync(f.fileno())
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w") as f:
+            json.dump(cfg, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        die(f"cannot write machine config {path}: {exc}")
 
 
 def cmd_config(argv):
@@ -424,7 +451,13 @@ def cmd_config(argv):
         if len(argv) < 2 or argv[1] not in MACHINE_CONFIG_KEYS:
             die("usage: herd config set ops_model|pi_model <id>")
         key = argv[1]
-        if len(argv) < 3 or not argv[2]:
+        # Exactly one value (get is equally strict): trailing junk is a
+        # usage error, and a blank or dash-leading id would otherwise
+        # ride every pi launch as --model <junk>.
+        if len(argv) > 3:
+            die("usage: herd config set ops_model|pi_model <id>")
+        if len(argv) < 3 or not argv[2].strip() \
+                or argv[2].startswith("-"):
             die(f"{key} requires a value")
         cfg = load_machine_config()
         cfg[key] = argv[2]
@@ -1126,6 +1159,17 @@ def cmd_spawn(argv):
         if not (same_pane or in_proj or own_wt):
             die(f"live agent '{lane}' does not match this project "
                 f"(cwd {acwd}); pick another lane name")
+        # HERD-FLEET: the pi cascade runs before this early return too,
+        # exactly like an explicit --model (which refreshes the record
+        # below): recorded lane model > project pi_model > machine
+        # pi_model. An extras --model suppresses the default fill, as
+        # on the launch path. Adopt never relaunches, so this only
+        # refreshes the recorded model, same as explicit does today.
+        if kind == "pi" and spawn_model is None \
+                and _extras_model(extra) is None:
+            spawn_model = (_clean_model(old.get("model"))
+                           or _clean_model(load().get("pi_model"))
+                           or machine_model("pi_model"))
 
         def adopt(led):
             rec = led["lanes"].setdefault(lane, {})
@@ -1166,7 +1210,10 @@ def cmd_spawn(argv):
             die(f"recorded tab for lane '{lane}' does not match this "
                 f"project (cwd {dead['cwd']}); pick another lane name")
         if spawn_model is None:
-            spawn_model = old.get("model")
+            # Sanitised: an empty/non-string recorded model falls
+            # through to the defaults below instead of launching
+            # pi with --model '' (or crashing the banner check).
+            spawn_model = _clean_model(old.get("model"))
         if spawn_effort is None:
             spawn_effort = old.get("effort")
         if not saw_ddash:
@@ -1176,14 +1223,21 @@ def cmd_spawn(argv):
         # already won above. The contributor pin below still follows
         # the effective model itself, never the ledger on its own.
         spawn_model = load().get("muse_model") or muse_lane_model(lane)
-    if kind == "pi" and spawn_model is None:
+    if kind == "pi" and spawn_model is None \
+            and _extras_model(extra) is None:
         # HERD-FLEET: pi lane default cascade — explicit --model wins
         # outright, then the reclaim-recorded lane model (filled above
         # from the old record), then project ledger pi_model, then
         # machine pi_model, then none. Setting spawn_model here makes
         # the defaulted model ride kargs, the banner check, and the
         # ledger lane-model record exactly like an explicit one.
-        spawn_model = load().get("pi_model") or machine_model("pi_model")
+        # An extras --model is the user's explicit route too: it
+        # suppresses the default fill so the appended default can
+        # never silently override it (extras ride first in kargs).
+        # Project values are sanitised like machine ones: a
+        # hand-edited non-string pi_model falls through to machine.
+        spawn_model = (_clean_model(load().get("pi_model"))
+                       or machine_model("pi_model"))
     kargs = KIND_ARGS.get(kind, []) + list(extra)
     if kind == "muse":
         # The muse route replaces any baked/extra --model or effort pair
@@ -1565,11 +1619,15 @@ def cmd_ops(argv):
     # (before the replay) is what makes them outrank remembered
     # history, the same way ledger muse_model does for muse ops.
     if kind == "pi" and model is None:
-        model = load().get("ops_model") or machine_model("ops_model")
+        # Sanitised like machine ones: a hand-edited non-string/empty
+        # ledger ops_model falls through to machine, then to replay.
+        model = (_clean_model(load().get("ops_model"))
+                 or machine_model("ops_model"))
     if recorded.get("kind") == kind:
         if model is None and (kind != "muse"
                               or not load().get("muse_model")):
-            model = recorded.get("model")
+            model = _clean_model(recorded.get("model")) \
+                if kind == "pi" else recorded.get("model")
         if effort is None:
             rec_effort = recorded.get("effort")
             if rec_effort is not None:
@@ -1663,8 +1721,9 @@ def cmd_ops(argv):
         if skill is None:
             die("herdr-fleet skill dir not found next to herd; reinstall")
         kargs += ["--skill", skill]
-        if model is not None:
-            kargs += ["--model", model]
+        # The resolved --model rides after extras below (last-wins,
+        # as on the spawn path), so model_req and the remembered
+        # launch always name the model pi actually runs.
         model_req = model
     else:
         # No doctrine path (covers the known claude/codex kinds and any
@@ -1678,6 +1737,11 @@ def cmd_ops(argv):
             f"herdr-fleet skill loads only for muse (first prompt) and "
             f"pi (--skill); use --kind muse|pi for the orchestrator")
     kargs += list(extra)
+    # HERD-FLEET: pi ops resolved model last (see the pi branch above)
+    # so an extras --model can never silently win over the model that
+    # model_req verifies and launch_rec remembers.
+    if kind == "pi" and model is not None:
+        kargs += ["--model", model]
     dead = dead_ops_tab(alive, ops_name)
     if dead is not None:
         try:
@@ -2114,7 +2178,12 @@ def cmd_set(argv):
         # top-level keys like muse_model, outranking the machine-wide
         # config; an empty value dies exactly like muse_model.
         if argv[0] in ("pi_model", "ops_model"):
-            if len(argv) < 2 or not argv[1]:
+            # Same validation as `herd config set`: exactly one value,
+            # never blank or dash-leading (it would ride every launch).
+            if len(argv) > 2:
+                die(f"usage: herd set {argv[0]} <id>")
+            if len(argv) < 2 or not argv[1].strip() \
+                    or argv[1].startswith("-"):
                 die(f"{argv[0]} requires a value")
             led[argv[0]] = argv[1]
             return
@@ -2444,7 +2513,9 @@ def cmd_doctor(_argv):
             pled = json.load(f)
         if not isinstance(pled, dict):
             pled = {}
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+    except (FileNotFoundError, json.JSONDecodeError, OSError, ValueError):
+        # ValueError covers UnicodeDecodeError (invalid UTF-8 ledger):
+        # doctor always exits 0, so a bad decoding reads as no defaults.
         pled = {}
     for pkey in ("pi_model", "ops_model"):
         pval = pled.get(pkey) if isinstance(pled.get(pkey), str) else ""
