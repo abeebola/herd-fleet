@@ -13,7 +13,7 @@ providers stay independent of that choice.
 | `claude` (herdr kind `claude`) | launch-verified (2026-11-20); full round-trip still needs claude auth | Spawn reaches `idle` with the model breadcrumb rendered (`Fable 5 with high effort`, so the baked `--model claude-fable-5` and `--effort high` are accepted by the installed CLI 2.1.92); `pretrust()` seeds `hasTrustDialogAccepted` for the lane cwd; the bypass-permissions startup warning is pre-accepted via launch-scoped `--settings` (no user files touched) — without it the agent starts `Blocked` on a Yes/No gate. Spawn-level `--model` replaces the baked default (replace-not-duplicate, same pattern muse uses; `--reasoning-effort` is rejected with a hint naming claude's `--effort`), and `--effort` replaces the baked default; codex's `-m` rides the same `--model` helper. Flags: `--model claude-fable-5 --effort high --permission-mode bypassPermissions --settings '{"skipDangerousModePermissionPrompt":true}'`. Live `herd send` delivers on the first attempt and `herd watch` correctly reports `idle-no-report`. Not yet load-bearing: this fleet has no claude credentials (`Not logged in · run /login`), so the lane parks at the login gate and no REPORT-END round-trip has completed here. Sandbox posture (P1-1): the installed CLI has no sandbox flag, so `bypassPermissions` stays and is account-level by design — the CLI's own warning says to use it only in a sandboxed container/VM with restricted internet access. |
 | `codex` | inherited, unverified here | `KIND_ARGS` entry vendored from herdr-orchestrate; herdr detects it. Spawn-level `--model` now replaces the baked `-m` (unit-tested). Needs one live spawn + watch round-trip on this fleet before load-bearing use. |
 | DeepSeek | **verified** (2026-10-08) | Via pi (built-in `deepseek` provider): `DEEPSEEK_API_KEY` env var, models `deepseek-flash` / `deepseek-v4-pro`. Live round-trip proven: `herdr agent start --kind pi` + prompt + settled `idle` wait + reply read from scrollback. Spawn form below. |
-| GLM | roadmap | Lead: pi's catalog lists `zai` / `zai-coding-cn` providers (likely the GLM route). Needs its own key + live round-trip. |
+| GLM (via pi) | defaults supported; live verification pending | No native herdr GLM kind — GLM routes through the existing `pi` harness (`--model provider/id`, provider inferred from the prefix; pi's catalog lists `zai` / `zai-coding-cn` providers). Machine and per-project model defaults are supported (see "Model defaults" below), so a GLM orchestrator (`ops_model`) and GLM lanes (`pi_model`) need no per-launch `--model`. Not live-verified: the machine this shipped on has no `pi` installed and no z.ai key, so no GLM round-trip has run yet — confirm the exact model id in the pi catalog, set the defaults, then run one spawn/send/watch round-trip and move this row to verified. |
 
 ## Spawning DeepSeek lanes (verified)
 
@@ -28,6 +28,47 @@ route rides spawn-level `--model` (provider inferred from the id prefix;
 `--provider` can still ride extras after `--`). The key must be in the
 lane pane's environment (server env or spawn target env) — it never goes
 in this repo.
+
+## Model defaults (machine-wide, overridable per project)
+
+Pi model ids are opaque user-set strings (`provider/id`); herd pins no
+GLM (or any pi) model id — confirm the exact id in the pi catalog on
+the machine that runs pi. Two pi defaults exist, each settable
+machine-wide and overridable per project:
+
+- `pi_model` — the default model for pi lanes (`herd spawn --kind pi`).
+- `ops_model` — the default model for the pi orchestrator (`herd ops --kind pi`).
+
+Machine-wide (one file for the whole machine,
+`$XDG_CONFIG_HOME/herd/config.json` or `~/.config/herd/config.json`,
+written atomically with mode 0600; a missing or corrupt file reads as
+empty and never blocks a launch):
+
+```sh
+herd config set pi_model <provider>/<model-id>    # confirm exact id in the pi catalog
+herd config set ops_model <provider>/<model-id>
+herd config get pi_model
+herd config get ops_model
+```
+
+Per-project override (ledger top-level keys, same shape as `muse_model`):
+
+```sh
+herd set pi_model <provider>/<model-id>
+herd set ops_model <provider>/<model-id>
+```
+
+Cascade order — an explicit `--model` always wins:
+
+- pi spawn: explicit `--model` > reclaim-recorded lane model >
+  project `pi_model` > machine `pi_model` > none. A defaulted model
+  is banner-verified and recorded as the lane's model exactly like an
+  explicit one.
+- pi ops: explicit `--model` > project `ops_model` > machine
+  `ops_model` > ops-memory replay > none.
+
+`herd doctor` reports whether the machine and project pi defaults are
+configured (informational; it never changes `ready`).
 
 ## Adding a provider
 

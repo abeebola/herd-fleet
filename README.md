@@ -95,7 +95,7 @@ Lanes are provider-agnostic: a roster in `bin/herd` maps each herdr agent kind t
 | `muse` | Verified, including trust/approval flags and per-role model defaults |
 | `pi` with DeepSeek (`--model deepseek/deepseek-flash`) | Verified (2026-10-08) via a full spawn, send, watch round-trip |
 | `claude`, `codex` | Inherited from upstream, not yet verified on this fleet |
-| GLM and others | Roadmap |
+| GLM via pi | Model defaults supported; live verification pending (no pi or z.ai key on the dev machine) |
 
 Details, model defaults, and how to verify a new provider are in [docs/providers.md](docs/providers.md). Muse-specific lane flags are documented in [docs/muse-lanes.md](docs/muse-lanes.md).
 
