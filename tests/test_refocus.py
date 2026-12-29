@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 import unittest
 from unittest import mock
 
@@ -31,7 +32,9 @@ class Refocus(DebriefBase):
                                     "--state", "implementing"])
         self.assertEqual(code, 0)
         rec = self.read_ledger()["lanes"]["impl-a"]
-        self.assertTrue(rec["brief"].endswith("brief-impl-a.md"))
+        self.assertTrue(rec["brief"].endswith(
+            os.path.join(".herd", "briefs", "brief-impl-a.md")))
+        self.assertTrue(os.path.exists(rec["brief"]))
         self.assertEqual(open(rec["brief"]).read(), "Build the doghouse. Acceptance: dog fits.")
         tok = rec["token"]
 
@@ -53,6 +56,43 @@ class Refocus(DebriefBase):
         self.send(["impl-a", "--review", "review this"])
         rec = self.read_ledger()["lanes"]["impl-a"]
         self.assertEqual(open(rec["brief"]).read(), "the brief")
+
+    def test_review_send_records_findings_in_findings_subdir(self):
+        self.lane("impl-a")
+        code, _, _ = self.send(["impl-a", "--review", "review this"])
+        self.assertEqual(code, 0)
+        rec = self.read_ledger()["lanes"]["impl-a"]
+        self.assertTrue(rec["findings"].endswith(
+            os.path.join(".herd", "findings", "findings-impl-a-1.json")))
+
+    def test_refocus_from_legacy_flat_recorded_path(self):
+        flat = self.repo / ".herd" / "brief-impl-a.md"
+        flat.parent.mkdir(parents=True, exist_ok=True)
+        flat.write_text("legacy brief text")
+        self.lane("impl-a", brief=str(flat))
+        code, calls, _ = self.send(["impl-a", "--refocus"])
+        self.assertEqual(code, 0)
+        self.assertIn("legacy brief text", calls[0][1])
+
+    def test_refocus_falls_back_when_brief_hand_moved(self):
+        # Recorded in briefs/, hand-moved flat.
+        self.lane("impl-a")
+        code, _, _ = self.send(["impl-a", "the brief"])
+        self.assertEqual(code, 0)
+        rec = self.read_ledger()["lanes"]["impl-a"]
+        flat = self.repo / ".herd" / "brief-impl-a.md"
+        os.replace(rec["brief"], flat)
+        code, calls, _ = self.send(["impl-a", "--refocus"])
+        self.assertEqual(code, 0)
+        self.assertIn("the brief", calls[0][1])
+        # Recorded flat (legacy), hand-moved into briefs/.
+        subdir = self.repo / ".herd" / "briefs" / "brief-impl-a.md"
+        subdir.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(flat, subdir)
+        self.lane("impl-a", brief=str(flat))
+        code, calls, _ = self.send(["impl-a", "--refocus"])
+        self.assertEqual(code, 0)
+        self.assertIn("the brief", calls[0][1])
 
     def test_refocus_without_brief_dies(self):
         self.lane("impl-a")

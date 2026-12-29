@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from unittest import mock
 
 from test_worktree_profile_and_land import HerdBase
@@ -222,8 +223,8 @@ class WatchLiveness(HerdBase):
         self.assertEqual(self.real_calls(herdr), [])
 
     def test_review_findings_array_exits_and_claims_token(self):
-        findings = self.repo / ".herd" / "findings-w1-1.json"
-        findings.parent.mkdir(exist_ok=True)
+        findings = self.repo / ".herd" / "findings" / "findings-w1-1.json"
+        findings.parent.mkdir(parents=True, exist_ok=True)
         findings.write_text("[]")
         self.lane(findings=str(findings), findings_token=self.token, reviews=1)
 
@@ -239,9 +240,27 @@ class WatchLiveness(HerdBase):
                          self.token)
         self.assertEqual(self.real_calls(herdr), [])
 
+    def test_findings_hand_moved_to_alternate_location_completes_watch(self):
+        flat = self.repo / ".herd" / "findings-w1-1.json"
+        subdir = self.repo / ".herd" / "findings" / "findings-w1-1.json"
+        for recorded, actual in ((subdir, flat), (flat, subdir)):
+            with self.subTest(recorded=str(recorded)):
+                for path in (flat, subdir):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    if path.exists():
+                        path.unlink()
+                actual.write_text("[]")
+                self.lane(findings=str(recorded),
+                          findings_token=self.token, reviews=1)
+                code, out, err, _ = self.run_watch(
+                    ["w1", "--nudge-after", "60", "--timeout", "60"],
+                    ["review complete"] * 12, ["idle"] * 12)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(json.loads(out)["reason"], "findings-file")
+
     def test_invalid_or_non_array_findings_do_not_complete_watch(self):
-        findings = self.repo / ".herd" / "findings-w1-1.json"
-        findings.parent.mkdir(exist_ok=True)
+        findings = self.repo / ".herd" / "findings" / "findings-w1-1.json"
+        findings.parent.mkdir(parents=True, exist_ok=True)
         for content in ("not json", "{}"):
             with self.subTest(content=content):
                 findings.write_text(content)
@@ -280,12 +299,14 @@ class WatchLiveness(HerdBase):
             ["working"] + ["idle"] * 13)
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn("reason", json.loads(out))
-        self.assertTrue(findings.endswith("findings-w1-1.json"))
+        self.assertTrue(findings.endswith(os.path.join(
+            "findings", "findings-w1-1.json")))
         self.assertEqual(len(self.real_calls(herdr)), 1)
 
     def test_review_send_removes_stale_findings_before_prompt(self):
         self.lane(reviews=0)
-        stale = self.repo / ".herd" / "findings-w1-1.json"
+        stale = self.repo / ".herd" / "findings" / "findings-w1-1.json"
+        stale.parent.mkdir(parents=True, exist_ok=True)
         stale.write_text("[]")
 
         def prompt(*_args):

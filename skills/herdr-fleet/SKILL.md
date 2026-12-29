@@ -181,7 +181,7 @@ herd watch <lane> [--text] --timeout 1200                 # implementing lane
 herd watch --any <lane> <lane> ... [--text] --timeout 600  # first lane wins; reviews ~600s
 herd send  <lane> --review --state review --file review-prompt.md
 herd send  <lane> --refocus      # replay the lane's recorded brief (task→slice→spec intent) after a compaction or drift; keeps the outstanding report token
-herd triage <project>/.herd/findings-<lane>-N.json --backlog <backlog-file> [--promote ID[,ID...]]
+herd triage <project>/.herd/findings/findings-<lane>-N.json --backlog <backlog-file> [--promote ID[,ID...]]
 herd land  <lane>                      # honors ship_mode; conflict -> handback
 herd close <lane> [--integrated]       # closes tab / removes worktree; --integrated: dirty worktree whose files the parent already integrated
 ```
@@ -396,7 +396,7 @@ for native.
   never the one to report "text box overflows on mobile." Other lanes
   don't gate on it.
 - `herd send --review` makes findings arrive as data in
-  `.herd/findings-<lane>-N.json` (herd gives the reviewer the format) — no
+  `.herd/findings/findings-<lane>-N.json` (herd gives the reviewer the format) — no
   finding is transcribed by hand.
 - `herd triage <findings.json> --backlog <file> [--promote ID[,ID...]]`:
   disastrous/architectural/blocking findings and explicitly promoted IDs

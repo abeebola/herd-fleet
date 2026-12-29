@@ -1786,6 +1786,37 @@ def cmd_ops(argv):
     attach_tui(target["tab"])
 
 
+# HERD-FLEET: briefs and findings live in .herd/briefs/ and
+# .herd/findings/ subdirectories for new writes. The ledger still
+# stores the full recorded path; readers resolve it as recorded and,
+# only when that path is missing, fall back to the alternate location
+# (flat <-> subdir) for the same file name, so a hand-moved file in a
+# legacy project still resolves. Nothing is invented for a lane with
+# no recorded file.
+def _alternate_recorded_path(path):
+    if not path:
+        return None
+    base = os.path.basename(path)
+    if os.path.basename(os.path.dirname(path)) in ("briefs", "findings"):
+        return os.path.join(HERD_DIR, base)
+    if base.startswith("brief-"):
+        return os.path.join(HERD_DIR, "briefs", base)
+    if base.startswith("findings-"):
+        return os.path.join(HERD_DIR, "findings", base)
+    return None
+
+
+def _resolve_recorded_path(path):
+    if not path:
+        return None
+    if os.path.exists(path):
+        return path
+    alt = _alternate_recorded_path(path)
+    if alt and os.path.exists(alt):
+        return alt
+    return None
+
+
 def cmd_send(argv):
     if not argv or argv[0].startswith("-"):
         die("usage: herd send <lane> [--file <file>] [--review] "
@@ -1820,8 +1851,10 @@ def cmd_send(argv):
         # in-flight `herd watch` keeps working; delivery evidence is the marker.
         if review or src is not None:
             die("--refocus takes no prompt and no --review")
-        brief = rec.get("brief")
-        if not brief or not os.path.exists(brief):
+        # HERD-FLEET: follow the recorded path; fall back to the
+        # alternate (flat <-> briefs/) location if it was hand-moved.
+        brief = _resolve_recorded_path(rec.get("brief"))
+        if not brief:
             die(f"lane {lane} has no recorded brief (send it a --file prompt first)")
         tok = rec.get("token") or "REPORT-END-" + secrets.token_hex(3)
         marker = "REFOCUS-" + secrets.token_hex(3)
@@ -1852,8 +1885,9 @@ def cmd_send(argv):
     brief = None
     if not review:
         # Persist the brief for later --refocus; a review prompt is not a brief.
-        brief = os.path.join(HERD_DIR, f"brief-{lane}.md")
-        os.makedirs(HERD_DIR, exist_ok=True)
+        # HERD-FLEET: briefs go to .herd/briefs/ (see _resolve_recorded_path).
+        brief = os.path.join(HERD_DIR, "briefs", f"brief-{lane}.md")
+        os.makedirs(os.path.join(HERD_DIR, "briefs"), exist_ok=True)
         with open(brief, "w", encoding="utf-8") as f:
             f.write(src)
         # Owner-only like the ledger: briefs hold full prompt text.
@@ -1862,15 +1896,22 @@ def cmd_send(argv):
         def bump(led):
             r = led["lanes"][lane]
             r["reviews"] = r.get("reviews", 0) + 1
-            r["findings"] = os.path.join(HERD_DIR,
+            # HERD-FLEET: findings go to .herd/findings/.
+            os.makedirs(os.path.join(HERD_DIR, "findings"), exist_ok=True)
+            r["findings"] = os.path.join(HERD_DIR, "findings",
                                          f"findings-{lane}-{r['reviews']}.json")
             r["findings_token"] = None
             return r["findings"]
         ffile = mutate(bump)
-        try:
-            os.unlink(ffile)
-        except FileNotFoundError:
-            pass
+        # HERD-FLEET: clear a stale copy at either location so watch's
+        # hand-move fallback cannot complete on last review's file.
+        for stale_path in (ffile, _alternate_recorded_path(ffile)):
+            if not stale_path:
+                continue
+            try:
+                os.unlink(stale_path)
+            except FileNotFoundError:
+                pass
         prompt += REVIEW_FOOTER.format(ffile=ffile)
     prompt += FOOTER.format(tok=tok)
     ensure_server()
@@ -2006,8 +2047,13 @@ def cmd_watch(argv):
         return True
 
     def findings_ready(path):
+        # HERD-FLEET: follow the recorded path; fall back to the
+        # alternate (flat <-> findings/) location if hand-moved.
+        resolved = _resolve_recorded_path(path)
+        if not resolved:
+            return False
         try:
-            with open(path) as f:
+            with open(resolved) as f:
                 return isinstance(json.load(f), list)
         except (TypeError, OSError, json.JSONDecodeError):
             return False

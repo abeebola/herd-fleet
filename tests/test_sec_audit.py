@@ -268,7 +268,7 @@ class OwnerOnlyFiles(HerdBase):
                                   return_value=(True, 1, "tail")), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.herd.cmd_send(["l1", "hello prompt"])
-        brief = self.repo / ".herd" / "brief-l1.md"
+        brief = self.repo / ".herd" / "briefs" / "brief-l1.md"
         self.assertTrue(brief.is_file())
         self.assertEqual(self.mode(str(brief)), 0o600)
 

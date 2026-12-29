@@ -105,7 +105,7 @@ herd watch lane-a lane-b --any --timeout 1200
 Triage review findings (blocking findings go back, rest filed away):
 
 ```sh
-herd triage .herd/findings-mylane-1.json --backlog BACKLOG.md
+herd triage .herd/findings/findings-mylane-1.json --backlog BACKLOG.md
 ```
 
 Land, then close:
