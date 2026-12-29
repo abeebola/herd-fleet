@@ -87,7 +87,11 @@ only by choice.
 Tiers ride each backend's native effort flags — see Backend notes.
 Owner/peers/reviewers run high; scouts run low. The roster extends via
 `KIND_ARGS` — `docs/providers.md` in herd-fleet tracks what is verified.
-Prefer verified kinds for load-bearing lanes.
+Prefer verified kinds for load-bearing lanes. Impl/review tiers and
+models can be pinned per project with the ledger keys `impl_model`,
+`review_model`, `impl_effort`, `review_effort` (`herd set …`), so
+spawns need no hand-passed `--model`/effort flags; explicit flags and
+reclaim-recorded values still win (see `docs/providers.md`).
 
 **Delegation = herd panes.** A lane that needs help spawns a herd sub-lane
 and delegates as much as it wants — every helper is an observable pane.

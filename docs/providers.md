@@ -58,6 +58,17 @@ herd set pi_model <provider>/<model-id>
 herd set ops_model <provider>/<model-id>
 ```
 
+Per-role defaults (project-only; role comes from the lane name at
+spawn time — `impl-*`/`frontend-*` are implementers, `review-*`
+(incl. `review-ui`) is the reviewer, any other name has no role):
+
+```sh
+herd set impl_model <id>
+herd set review_model <id>
+herd set impl_effort <tier>
+herd set review_effort <tier>
+```
+
 Cascade order — an explicit `--model` always wins:
 
 - pi spawn: explicit `--model` > reclaim-recorded lane model >
@@ -66,9 +77,24 @@ Cascade order — an explicit `--model` always wins:
   explicit one.
 - pi ops: explicit `--model` > project `ops_model` > machine
   `ops_model` > ops-memory replay > none.
+- any-kind spawn (role-aware): explicit `--model` >
+  reclaim-recorded model > role model (`impl_model`/`review_model`)
+  > provider project default (`muse_model`/`pi_model`) > machine
+  `pi_model` / built-in muse default. A role model replaces baked
+  claude/codex models exactly like an explicit one; model ids stay
+  opaque strings and the banner check remains the guard against a
+  wrong-provider model. Effort cascade: explicit effort flag >
+  reclaim-recorded effort > role effort
+  (`impl_effort`/`review_effort`) > baked `KIND_ARGS` default,
+  mapped per backend (muse `--reasoning-effort`, claude `--effort`,
+  pi `--thinking`, codex replaces its baked
+  `-c model_reasoning_effort=...` pair; never duplicated). `herd ops`
+  is not a role: it keeps using `ops_model`/`muse_model` and its
+  xhigh default, and role keys never apply to it.
 
-`herd doctor` reports whether the machine and project pi defaults are
-configured (informational; it never changes `ready`).
+`herd doctor` reports whether the machine and project pi defaults and
+the four project role keys are configured (informational; it never
+changes `ready`).
 
 ## Adding a provider
 
