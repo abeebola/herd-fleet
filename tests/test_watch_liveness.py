@@ -258,6 +258,23 @@ class WatchLiveness(HerdBase):
                 self.assertEqual((code, err), (0, ""))
                 self.assertEqual(json.loads(out)["reason"], "findings-file")
 
+    def test_findings_in_other_tree_do_not_complete_watch(self):
+        # Recorded findings point into another tree and are missing
+        # there; this project's same-name file must not complete watch.
+        mine = self.repo / ".herd" / "findings" / "findings-w1-1.json"
+        mine.parent.mkdir(parents=True, exist_ok=True)
+        mine.write_text("[]")
+        other = self.repo / "other" / ".herd" / "findings-w1-1.json"
+        self.lane(findings=str(other), findings_token=self.token,
+                  reviews=1)
+        code, out, err, _ = self.run_watch(
+            ["w1", "--nudge-after", "60", "--timeout", "60"],
+            ["review complete"] * 12, ["idle"] * 12)
+        self.assertEqual((code, out), (4, ""))
+        self.assertEqual(json.loads(err)["reason"], "idle-no-report")
+        self.assertNotIn("watched_token",
+                         self.read_ledger()["lanes"]["w1"])
+
     def test_invalid_or_non_array_findings_do_not_complete_watch(self):
         findings = self.repo / ".herd" / "findings" / "findings-w1-1.json"
         findings.parent.mkdir(parents=True, exist_ok=True)
@@ -308,9 +325,12 @@ class WatchLiveness(HerdBase):
         stale = self.repo / ".herd" / "findings" / "findings-w1-1.json"
         stale.parent.mkdir(parents=True, exist_ok=True)
         stale.write_text("[]")
+        stale_flat = self.repo / ".herd" / "findings-w1-1.json"
+        stale_flat.write_text("[]")
 
         def prompt(*_args):
             self.assertFalse(stale.exists())
+            self.assertFalse(stale_flat.exists())
             return 0, {}
 
         code, out, err, _ = self.run_send(
@@ -323,6 +343,23 @@ class WatchLiveness(HerdBase):
         self.assertEqual(rec["findings"], str(stale))
         self.assertEqual(rec["findings_token"], result["token"])
         self.assertFalse(stale.exists())
+        self.assertFalse(stale_flat.exists())
+
+    def test_review_send_survives_directory_at_stale_findings_path(self):
+        subdir = self.repo / ".herd" / "findings" / "findings-w1-1.json"
+        flat = self.repo / ".herd" / "findings-w1-1.json"
+        for stale in (subdir, flat):
+            with self.subTest(stale=str(stale)):
+                stale.mkdir(parents=True)
+                self.lane(reviews=0)
+                code, out, err, _ = self.run_send(
+                    ["w1", "review task", "--review"], "review1")
+                self.assertEqual((code, err), (0, ""))
+                rec = self.read_ledger()["lanes"]["w1"]
+                self.assertEqual(rec["findings"], str(subdir))
+                self.assertEqual(rec["findings_token"],
+                                 json.loads(out)["token"])
+                stale.rmdir()
 
     def test_normal_sentinel_path_has_no_reason_or_nudge(self):
         self.lane()

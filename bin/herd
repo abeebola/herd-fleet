@@ -1794,25 +1794,33 @@ def cmd_ops(argv):
 # legacy project still resolves. Nothing is invented for a lane with
 # no recorded file.
 def _alternate_recorded_path(path):
+    # HERD-FLEET: derive the alternate from the recorded path itself
+    # (subdir -> flat beside it, flat in a .herd dir -> its subdir), so
+    # a recorded path in another tree never resolves into this
+    # project's HERD_DIR. Anything else has no alternate.
     if not path:
         return None
     base = os.path.basename(path)
-    if os.path.basename(os.path.dirname(path)) in ("briefs", "findings"):
-        return os.path.join(HERD_DIR, base)
-    if base.startswith("brief-"):
-        return os.path.join(HERD_DIR, "briefs", base)
-    if base.startswith("findings-"):
-        return os.path.join(HERD_DIR, "findings", base)
+    parent = os.path.dirname(path)
+    if os.path.basename(parent) in ("briefs", "findings"):
+        return os.path.join(os.path.dirname(parent), base)
+    if os.path.basename(parent) == ".herd":
+        if base.startswith("brief-"):
+            return os.path.join(parent, "briefs", base)
+        if base.startswith("findings-"):
+            return os.path.join(parent, "findings", base)
     return None
 
 
 def _resolve_recorded_path(path):
+    # HERD-FLEET: isfile (not exists) so a directory at the recorded
+    # or alternate path falls through to the clean no-brief die.
     if not path:
         return None
-    if os.path.exists(path):
+    if os.path.isfile(path):
         return path
     alt = _alternate_recorded_path(path)
-    if alt and os.path.exists(alt):
+    if alt and os.path.isfile(alt):
         return alt
     return None
 
@@ -1853,7 +1861,10 @@ def cmd_send(argv):
             die("--refocus takes no prompt and no --review")
         # HERD-FLEET: follow the recorded path; fall back to the
         # alternate (flat <-> briefs/) location if it was hand-moved.
-        brief = _resolve_recorded_path(rec.get("brief"))
+        # The resolved path is for reading only; output keeps the
+        # ledger-recorded path so the two never diverge.
+        recorded_brief = rec.get("brief")
+        brief = _resolve_recorded_path(recorded_brief)
         if not brief:
             die(f"lane {lane} has no recorded brief (send it a --file prompt first)")
         tok = rec.get("token") or "REPORT-END-" + secrets.token_hex(3)
@@ -1873,7 +1884,8 @@ def cmd_send(argv):
                 r["state"] = state
         mutate(fin_refocus)
         print(json.dumps({"ok": True, "lane": lane, "attempts": attempts,
-                          "token": tok, "refocus": True, "brief": brief}))
+                          "token": tok, "refocus": True,
+                          "brief": recorded_brief}))
         return
     if src is None:
         src = sys.stdin.read()
@@ -1910,7 +1922,9 @@ def cmd_send(argv):
                 continue
             try:
                 os.unlink(stale_path)
-            except FileNotFoundError:
+            except OSError:
+                # Missing is fine; a directory (IsADirectoryError) must
+                # not abort the send after the ledger bump above.
                 pass
         prompt += REVIEW_FOOTER.format(ffile=ffile)
     prompt += FOOTER.format(tok=tok)
