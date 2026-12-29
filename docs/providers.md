@@ -71,26 +71,30 @@ herd set review_effort <tier>
 
 Cascade order — an explicit `--model` always wins:
 
-- pi spawn: explicit `--model` > reclaim-recorded lane model >
-  project `pi_model` > machine `pi_model` > none. A defaulted model
-  is banner-verified and recorded as the lane's model exactly like an
-  explicit one.
+- pi spawn: explicit `--model` > new extras `--model` (after `--`)
+  > reclaim-recorded lane model > role model > project `pi_model` >
+  machine `pi_model` > none. A defaulted model is banner-verified
+  and recorded as the lane's model exactly like an explicit one.
 - pi ops: explicit `--model` > project `ops_model` > machine
   `ops_model` > ops-memory replay > none.
-- any-kind spawn (role-aware): explicit `--model` >
-  reclaim-recorded model > role model (`impl_model`/`review_model`)
-  > provider project default (`muse_model`/`pi_model`) > machine
-  `pi_model` / built-in muse default. A role model replaces baked
+- any-kind spawn (role-aware): explicit `--model` > new extras
+  `--model` > reclaim-recorded model > role model
+  (`impl_model`/`review_model`) > provider project default
+  (`muse_model` for muse, `pi_model` for pi; claude/codex fall
+  through to their baked model) > machine `pi_model` (pi) /
+  built-in muse default (muse). A role model replaces baked
   claude/codex models exactly like an explicit one; model ids stay
   opaque strings and the banner check remains the guard against a
-  wrong-provider model. Effort cascade: explicit effort flag >
-  reclaim-recorded effort > role effort
+  wrong-provider model. Effort cascade: explicit effort flag > new
+  extras effort flag > reclaim-recorded effort > role effort
   (`impl_effort`/`review_effort`) > baked `KIND_ARGS` default,
   mapped per backend (muse `--reasoning-effort`, claude `--effort`,
   pi `--thinking`, codex replaces its baked
-  `-c model_reasoning_effort=...` pair; never duplicated). `herd ops`
-  is not a role: it keeps using `ops_model`/`muse_model` and its
-  xhigh default, and role keys never apply to it.
+  `-c model_reasoning_effort=...` pair; effective model/effort pairs
+  collapse baked + extras alias spellings to one native pair, never
+  duplicated). `herd ops` is not a role: it keeps using
+  `ops_model`/`muse_model` and its xhigh default, and role keys
+  never apply to it.
 
 `herd doctor` reports whether the machine and project pi defaults and
 the four project role keys are configured (informational; it never

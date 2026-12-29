@@ -189,7 +189,13 @@ def _role_value(lane, suffix):
     role = lane_role(lane)
     if role is None:
         return None
-    return _clean_model(load().get(f"{role}_{suffix}"))
+    # HERD-FLEET: mirror cmd_set validation — a hand-edited ledger's
+    # dash-leading or blank-after-strip value falls through to the
+    # next cascade level instead of launching and being recorded.
+    value = _clean_model(load().get(f"{role}_{suffix}"))
+    if value is None or not value.strip() or value.startswith("-"):
+        return None
+    return value
 
 
 def muse_lane_model(lane):
@@ -214,6 +220,21 @@ def _with_flag(args, flag, value):
     return out + [flag, value]
 
 
+# HERD-FLEET: _with_any_flag is _with_flag across alias spellings —
+# extras may carry the non-native spelling (--model vs -m, --effort
+# vs --reasoning-effort), and the effective pair must collapse every
+# spelling to exactly one trailing native pair, never duplicate.
+def _with_any_flag(args, flags, value):
+    out, i = [], 0
+    while i < len(args):
+        if args[i] in flags:
+            i += 2 if i + 1 < len(args) and not args[i + 1].startswith("-") else 1
+        else:
+            out.append(args[i])
+            i += 1
+    return out + [flags[0], value]
+
+
 # HERD-FLEET: role/effective effort helpers. _extras_effort reports
 # whether extras already carry the kind's effort flag (an explicit
 # route that must not be clobbered by a role/recorded fill);
@@ -222,12 +243,13 @@ def _with_flag(args, flag, value):
 def _extras_effort(args, kind):
     args = list(args or [])
     if kind == "codex":
-        return any(a.startswith("model_reasoning_effort=") for a in args)
-    if kind == "muse":
-        return "--reasoning-effort" in args or "--effort" in args
-    if kind == "claude":
-        return "--effort" in args
-    if kind == "pi":
+        # HERD-FLEET: -c pair, --config pair, or --config=<pair> form.
+        return any(a.startswith("model_reasoning_effort=")
+                   or (a.startswith("--config=")
+                       and "model_reasoning_effort=" in a)
+                   for a in args)
+    if kind in ("muse", "claude", "pi"):
+        # HERD-FLEET: every alias spelling counts as an extras effort.
         return any(a in args for a in
                    ("--thinking", "--effort", "--reasoning-effort"))
     return False
@@ -236,24 +258,36 @@ def _extras_effort(args, kind):
 def _extras_effort_value(args, kind):
     """The extras effort value for kind, or None (see _extras_effort)."""
     args = list(args or [])
-    flags = {"muse": ("--reasoning-effort", "--effort"),
-             "claude": ("--effort",),
+    flags = {"muse": ("--reasoning-effort", "--effort", "--thinking"),
+             "claude": ("--effort", "--reasoning-effort", "--thinking"),
              "pi": ("--thinking", "--effort", "--reasoning-effort")}.get(kind, ())
     found = None
     for j, a in enumerate(args):
         if a in flags and j + 1 < len(args):
             found = args[j + 1]
+        elif kind == "codex" and a in ("-c", "--config") \
+                and j + 1 < len(args) \
+                and args[j + 1].startswith("model_reasoning_effort="):
+            found = args[j + 1].split("=", 1)[1].strip('"')
+        elif kind == "codex" and a.startswith("--config=") \
+                and "model_reasoning_effort=" in a:
+            found = a.split("model_reasoning_effort=", 1)[1].strip('"')
         elif kind == "codex" and a.startswith("model_reasoning_effort="):
             found = a.split("=", 1)[1].strip('"')
     return _clean_model(found)
 
 
 def _with_codex_effort(args, value):
+    # HERD-FLEET: strip the baked/extras effort pair in -c, --config
+    # pair, and --config=<pair> forms; other -c pairs stay.
     out, i = [], 0
     while i < len(args):
-        if args[i] == "-c" and i + 1 < len(args) \
+        if args[i] in ("-c", "--config") and i + 1 < len(args) \
                 and args[i + 1].startswith("model_reasoning_effort="):
             i += 2
+        elif args[i].startswith("--config=") \
+                and "model_reasoning_effort=" in args[i]:
+            i += 1
         else:
             out.append(args[i])
             i += 1
@@ -1194,8 +1228,9 @@ def cmd_spawn(argv):
             die(f"unknown arg {a}")
     if not kind:
         die("--kind required")
-    # HERD-FLEET: a parse-time explicit effort flag outranks every
-    # cascade fill below (recorded, role, extras suppression).
+    # HERD-FLEET: parse-time explicit flags outrank every cascade
+    # fill below (recorded, role, provider defaults, new extras).
+    explicit_model = spawn_model is not None
     explicit_effort = spawn_effort is not None
     check_agent_name(lane, "lane name")
     timeout_ms = agent_start_timeout(kind, timeout_flag)
@@ -1239,14 +1274,17 @@ def cmd_spawn(argv):
         if not (same_pane or in_proj or own_wt):
             die(f"live agent '{lane}' does not match this project "
                 f"(cwd {acwd}); pick another lane name")
-        # HERD-FLEET: the model cascade runs before this early return
-        # too, exactly like an explicit --model (which refreshes the
-        # record below): recorded lane model > role model > project
-        # pi_model (pi only) > machine pi_model (pi only). An extras
-        # --model suppresses the default fill, as on the launch path.
-        # Adopt never relaunches, so this only refreshes the recorded
-        # model/effort, same as explicit does today.
-        if spawn_model is None and _extras_model(extra) is None:
+        # HERD-FLEET: the model/effort cascade runs before this early
+        # return too, exactly like explicit flags (which refresh the
+        # record below): explicit > new extras > recorded lane
+        # model/effort > role > project/machine pi defaults (pi
+        # model only). Adopt never relaunches, so this only refreshes
+        # the recorded model/effort, mirroring the launch path.
+        if spawn_model is None and not explicit_model \
+                and _extras_model(extra) is not None \
+                and kind in ("muse", "claude", "codex", "pi"):
+            spawn_model = _extras_model(extra)
+        elif spawn_model is None and _extras_model(extra) is None:
             if kind == "pi":
                 spawn_model = (_clean_model(old.get("model"))
                                or _role_value(lane, "model")
@@ -1255,12 +1293,12 @@ def cmd_spawn(argv):
             elif kind in ("muse", "claude", "codex"):
                 spawn_model = (_clean_model(old.get("model"))
                                or _role_value(lane, "model"))
-        elif spawn_model is None and _extras_model(extra) is not None \
-                and kind in ("muse", "claude", "codex"):
-            spawn_model = _extras_model(extra)
-        if spawn_effort is None and not _extras_effort(extra, kind):
-            spawn_effort = (_clean_model(old.get("effort"))
-                            or _role_value(lane, "effort"))
+        if spawn_effort is None and kind in ("muse", "claude", "codex", "pi"):
+            if _extras_effort(extra, kind):
+                spawn_effort = _extras_effort_value(extra, kind)
+            else:
+                spawn_effort = (_clean_model(old.get("effort"))
+                                or _role_value(lane, "effort"))
 
         def adopt(led):
             rec = led["lanes"].setdefault(lane, {})
@@ -1300,7 +1338,11 @@ def cmd_spawn(argv):
         if rpcwd != proj and not rpcwd.startswith(proj + os.sep) and not own_wt:
             die(f"recorded tab for lane '{lane}' does not match this "
                 f"project (cwd {dead['cwd']}); pick another lane name")
-        if spawn_model is None:
+        if spawn_model is None \
+                and not (saw_ddash and _extras_model(extra) is not None):
+            # HERD-FLEET: a newly passed extras --model outranks the
+            # recorded fill (current argv wins outright); restored
+            # old extras (no --) keep recorded-model precedence.
             # Sanitised: an empty/non-string recorded model falls
             # through to the defaults below instead of launching
             # pi with --model '' (or crashing the banner check).
@@ -1310,15 +1352,22 @@ def cmd_spawn(argv):
         if not saw_ddash:
             extra = list(old.get("extra") or [])
     # HERD-FLEET: role cascade, after reclaim fills above — explicit
-    # --model/--effort > reclaim-recorded > role model/effort >
-    # provider project default (muse_model/pi_model) > machine
-    # pi_model / built-in muse default; effort then falls to the
-    # baked KIND_ARGS default per backend. An extras --model/--effort
-    # is an explicit route too: it suppresses the role/provider fill
-    # (for muse/claude/codex it replaces the baked pair below; for pi
-    # it rides extras untouched). Role values are sanitised like
-    # recorded ones: a hand-edited non-string falls through.
-    if spawn_model is None and _extras_model(extra) is None:
+    # --model/--effort > new extras model/effort > reclaim-recorded >
+    # role model/effort > provider project default (muse_model for
+    # muse, pi_model for pi; claude/codex keep their baked model) >
+    # machine pi_model / built-in muse default; effort then falls to
+    # the baked KIND_ARGS default per backend. New extras are this
+    # call's `--` args (or any extras on a fresh spawn); restored old
+    # extras on reclaim keep recorded precedence for model. Role
+    # fills are gated on the four roster kinds — an unknown kind has
+    # no native model/effort flag to fill. Role values are sanitised
+    # like recorded ones: a hand-edited bad value falls through.
+    known_kind = kind in ("muse", "claude", "codex", "pi")
+    new_extras = extra if (saw_ddash or dead is None) else []
+    if not explicit_model and spawn_model is None \
+            and _extras_model(new_extras) is not None and known_kind:
+        spawn_model = _extras_model(new_extras)
+    elif spawn_model is None and _extras_model(extra) is None and known_kind:
         spawn_model = _role_value(lane, "model")
         if spawn_model is None and kind == "muse":
             # Ledger default wins over the built-in; an explicit
@@ -1330,18 +1379,15 @@ def cmd_spawn(argv):
         elif spawn_model is None and kind == "pi":
             spawn_model = (_clean_model(load().get("pi_model"))
                            or machine_model("pi_model"))
-    elif spawn_model is None and _extras_model(extra) is not None \
-            and kind in ("muse", "claude", "codex"):
-        spawn_model = _extras_model(extra)
-    if spawn_effort is None:
+    if spawn_effort is None and known_kind:
         spawn_effort = _role_value(lane, "effort")
     # HERD-FLEET: an extras effort flag beats recorded/role fills;
-    # a parse-time explicit effort still replaces it below.
-    extras_effort = (not explicit_effort
-                     and _extras_effort(extra, kind))
-    if extras_effort:
-        # Record the extras effort actually launched, not the
-        # suppressed recorded/role fill.
+    # a parse-time explicit effort still wins. The effective value
+    # (explicit, extras, recorded, or role) is applied through the
+    # replace helpers below, collapsing baked+extras pairs to one.
+    if not explicit_effort and known_kind \
+            and _extras_effort(extra, kind) \
+            and _extras_effort_value(extra, kind) is not None:
         spawn_effort = _extras_effort_value(extra, kind)
     kargs = KIND_ARGS.get(kind, []) + list(extra)
     if kind == "muse":
@@ -1349,34 +1395,42 @@ def cmd_spawn(argv):
         # rather than duplicating it (muse rejects repeated flags). The
         # Wonder route also pins contributor mode on: plain wonder relies
         # on the saved contributor setting, the fleet default must not.
-        kargs = _with_flag(kargs, "--model", spawn_model)
-        if spawn_effort is not None and not extras_effort:
-            kargs = _with_flag(kargs, "--reasoning-effort", spawn_effort)
+        # HERD-FLEET: alias spellings collapse to the native pair —
+        # baked, extras, and recorded/role fills never duplicate.
+        kargs = _with_any_flag(kargs, ("--model", "-m"), spawn_model)
+        if spawn_effort is not None:
+            kargs = _with_any_flag(
+                kargs, ("--reasoning-effort", "--effort", "--thinking"),
+                spawn_effort)
         if spawn_model == MUSE_WONDER_MODEL:
             kargs = _with_flag(kargs, "--contributor-mode", "on")
     elif kind == "claude":
         # The claude route replaces the baked --model/--effort pair
         # rather than duplicating it (single-value flags).
         if spawn_model is not None:
-            kargs = _with_flag(kargs, "--model", spawn_model)
-        if spawn_effort is not None and not extras_effort:
-            kargs = _with_flag(kargs, "--effort", spawn_effort)
+            kargs = _with_any_flag(kargs, ("--model", "-m"), spawn_model)
+        if spawn_effort is not None:
+            kargs = _with_any_flag(
+                kargs, ("--effort", "--reasoning-effort", "--thinking"),
+                spawn_effort)
     elif kind == "codex":
         # codex names its model flag -m; a spawn-level --model replaces
         # the baked default through the same replace-not-duplicate helper.
         # HERD-FLEET: effective effort replaces the baked -c
         # model_reasoning_effort pair the same way (never duplicated).
         if spawn_model is not None:
-            kargs = _with_flag(kargs, "-m", spawn_model)
-        if spawn_effort is not None and not extras_effort:
+            kargs = _with_any_flag(kargs, ("-m", "--model"), spawn_model)
+        if spawn_effort is not None:
             kargs = _with_codex_effort(kargs, spawn_effort)
     elif kind == "pi":
-        # HERD-FLEET: pi effort rides --thinking, replaced not
-        # duplicated; the resolved model still rides last below.
-        if spawn_effort is not None and not extras_effort:
-            kargs = _with_flag(kargs, "--thinking", spawn_effort)
+        # HERD-FLEET: pi effort rides --thinking and model --model,
+        # both replaced (alias spellings stripped), never duplicated.
+        if spawn_effort is not None:
+            kargs = _with_any_flag(
+                kargs, ("--thinking", "--effort", "--reasoning-effort"),
+                spawn_effort)
         if spawn_model is not None:
-            kargs += ["--model", spawn_model]
+            kargs = _with_any_flag(kargs, ("--model", "-m"), spawn_model)
     elif spawn_model is not None:
         # Spawn-level route rides last, so it wins over extras (matching
         # pi's own last-wins) and feeds the model verification below.

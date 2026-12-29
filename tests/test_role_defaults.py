@@ -381,6 +381,299 @@ class DoctorRoleKeys(RoleDefaultsBase):
             self.assertFalse(self.check(result, name)["ok"], name)
 
 
+# --- Review handback regressions (findings-review-roles-1) ---
+
+
+class LaneRoleEdges(RoleDefaultsBase):
+    def test_lane_role_prefix_edges(self):
+        cases = [("impl-a", "impl"), ("impl-owner-x", "impl"),
+                 ("impl-peer-x", "impl"), ("frontend-a", "impl"),
+                 ("review-a", "review"), ("review-ui", "review"),
+                 ("impl", None), ("review", None), ("frontend", None),
+                 ("ximpl-a", None), ("my-review-a", None),
+                 ("scout-a", None), ("", None)]
+        for name, want in cases:
+            self.assertEqual(self.herd.lane_role(name), want, name)
+
+
+class FreshExtrasCollapse(RoleDefaultsBase):
+    """Extras model/effort on a fresh spawn collapse baked + extras
+    alias pairs to exactly one native pair (never duplicated)."""
+
+    def test_muse_fresh_extras_effort_single_pair(self):
+        self.role_ledger()
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "muse", "--", "--reasoning-effort", "low"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(
+            call[call.index("--reasoning-effort") + 1], "low")
+        self.assertNotIn("high", call)
+        self.assertEqual(self.read_ledger()["lanes"]["impl-a"]["effort"],
+                         "low")
+
+    def test_muse_fresh_extras_effort_alias_collapses(self):
+        self.role_ledger()
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "muse", "--", "--effort", "low"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(
+            call[call.index("--reasoning-effort") + 1], "low")
+        self.assertEqual(call.count("--effort"), 0)
+
+    def test_claude_fresh_extras_effort_single_pair(self):
+        self.role_ledger()
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "claude", "--", "--effort", "low"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--effort"), 1)
+        self.assertEqual(call[call.index("--effort") + 1], "low")
+        self.assertNotIn("high", call)
+
+    def test_codex_fresh_extras_effort_single_pair(self):
+        self.role_ledger()
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "codex", "--", "-c",
+             'model_reasoning_effort="low"'])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        pairs = [call[j + 1] for j, a in enumerate(call)
+                 if a == "-c" and j + 1 < len(call)
+                 and call[j + 1].startswith("model_reasoning_effort=")]
+        self.assertEqual(pairs, ['model_reasoning_effort="low"'])
+
+    def test_codex_fresh_extras_config_long_form_collapses(self):
+        self.role_ledger()
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "codex", "--", "--config",
+             'model_reasoning_effort="low"'])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--config"), 0)
+        pairs = [call[j + 1] for j, a in enumerate(call)
+                 if a == "-c" and j + 1 < len(call)
+                 and call[j + 1].startswith("model_reasoning_effort=")]
+        self.assertEqual(pairs, ['model_reasoning_effort="low"'])
+
+    def test_pi_fresh_extras_thinking_single_pair(self):
+        self.role_ledger()
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "pi", "--", "--thinking", "low"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--thinking"), 1)
+        self.assertEqual(call[call.index("--thinking") + 1], "low")
+
+    def test_muse_fresh_extras_model_single_pair(self):
+        self.role_ledger(muse_model=PROJECT)
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "muse", "--", "--model", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], EXPLICIT)
+        self.assertEqual(self.read_ledger()["lanes"]["impl-a"]["model"],
+                         EXPLICIT)
+
+    def test_muse_fresh_extras_dash_m_alias_collapses(self):
+        self.role_ledger()
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "muse", "--", "-m", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], EXPLICIT)
+        self.assertEqual(call.count("-m"), 0)
+
+    def test_codex_fresh_extras_model_alias_collapses(self):
+        self.role_ledger()
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "codex", "--", "--model", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("-m"), 1)
+        self.assertEqual(call[call.index("-m") + 1], EXPLICIT)
+        self.assertEqual(call.count("--model"), 0)
+
+    def test_claude_fresh_extras_dash_m_alias_collapses(self):
+        self.role_ledger()
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "claude", "--", "-m", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], EXPLICIT)
+        self.assertEqual(call.count("-m"), 0)
+
+    def test_pi_fresh_extras_model_single_pair(self):
+        self.role_ledger(pi_model=PROJECT)
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "pi", "--", "--model", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], EXPLICIT)
+        self.assertEqual(self.read_ledger()["lanes"]["impl-a"]["model"],
+                         EXPLICIT)
+
+
+class ReclaimExtrasPrecedence(RoleDefaultsBase):
+    """New extras beat the reclaim-recorded model/effort (current
+    argv wins outright), collapsing to one native pair per kind."""
+
+    def test_muse_reclaim_new_extras_model_wins(self):
+        self.reclaim_ledger("impl-a")
+        code, out, err = self.spawn(
+            ["impl-a", "--kind", "muse", "--", "--model", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out).get("reclaimed"))
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], EXPLICIT)
+        self.assertNotIn(REMEMBERED, call)
+        self.assertEqual(
+            call[call.index("--reasoning-effort") + 1], "medium")
+        rec = self.read_ledger()["lanes"]["impl-a"]
+        self.assertEqual(rec["model"], EXPLICIT)
+        self.assertEqual(rec["effort"], "medium")
+
+    def test_pi_reclaim_new_extras_model_wins_single(self):
+        self.reclaim_ledger("impl-a", kind="pi")
+        code, out, err = self.spawn(
+            ["impl-a", "--kind", "pi", "--", "--model", EXPLICIT])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out).get("reclaimed"))
+        call = self.start_call()
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], EXPLICIT)
+        self.assertNotIn(REMEMBERED, call)
+        self.assertEqual(call[call.index("--thinking") + 1], "medium")
+        self.assertEqual(self.read_ledger()["lanes"]["impl-a"]["model"],
+                         EXPLICIT)
+
+    def test_muse_reclaim_new_extras_effort_wins_single(self):
+        self.reclaim_ledger("impl-a")
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "muse", "--", "--reasoning-effort", "low"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--reasoning-effort"), 1)
+        self.assertEqual(
+            call[call.index("--reasoning-effort") + 1], "low")
+        self.assertIn(REMEMBERED, call)
+        self.assertEqual(self.read_ledger()["lanes"]["impl-a"]["effort"],
+                         "low")
+
+    def test_claude_reclaim_new_extras_effort_wins_single(self):
+        self.reclaim_ledger("impl-a", kind="claude")
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "claude", "--", "--effort", "low"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertEqual(call.count("--effort"), 1)
+        self.assertEqual(call[call.index("--effort") + 1], "low")
+        self.assertEqual(call.count("--model"), 1)
+        self.assertEqual(call[call.index("--model") + 1], REMEMBERED)
+
+    def test_codex_reclaim_new_extras_effort_wins_single(self):
+        self.reclaim_ledger("impl-a", kind="codex")
+        code, _, err = self.spawn(
+            ["impl-a", "--kind", "codex", "--", "-c",
+             'model_reasoning_effort="low"'])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        pairs = [call[j + 1] for j, a in enumerate(call)
+                 if a == "-c" and j + 1 < len(call)
+                 and call[j + 1].startswith("model_reasoning_effort=")]
+        self.assertEqual(pairs, ['model_reasoning_effort="low"'])
+        self.assertEqual(call.count("-m"), 1)
+        self.assertEqual(call[call.index("-m") + 1], REMEMBERED)
+
+
+class AdoptExtrasRecording(RoleDefaultsBase):
+    def adopt_setup(self, lane, kind):
+        live = {lane: {"name": lane, "agent": kind, "pane_id": "p9",
+                       "tab_id": "t9", "cwd": str(self.repo)}}
+        patcher = mock.patch.object(self.herd, "live_agents",
+                                    lambda: live)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        rec = {"kind": kind, "pane": "p9", "tab": "t9",
+               "cwd": str(self.repo), "state": "queued", "ours": True,
+               "model": REMEMBERED, "effort": "medium", "extra": []}
+        self.role_ledger(lanes={lane: rec})
+
+    def test_adopt_muse_extras_model_and_effort_recorded(self):
+        self.adopt_setup("impl-a", "muse")
+        code, out, err = self.spawn(
+            ["impl-a", "--kind", "muse", "--", "--model", EXPLICIT,
+             "--reasoning-effort", "low"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["adopted"])
+        self.assertFalse(any(c[:2] == ("agent", "start")
+                             for c in self.calls))
+        rec = self.read_ledger()["lanes"]["impl-a"]
+        self.assertEqual(rec["model"], EXPLICIT)
+        self.assertEqual(rec["effort"], "low")
+
+    def test_adopt_pi_extras_model_and_thinking_recorded(self):
+        self.adopt_setup("impl-a", "pi")
+        code, out, err = self.spawn(
+            ["impl-a", "--kind", "pi", "--", "--model", EXPLICIT,
+             "--thinking", "low"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["adopted"])
+        rec = self.read_ledger()["lanes"]["impl-a"]
+        self.assertEqual(rec["model"], EXPLICIT)
+        self.assertEqual(rec["effort"], "low")
+
+
+class HandEditedSanitize(RoleDefaultsBase):
+    def test_dash_leading_role_values_fall_through(self):
+        self.role_ledger(impl_model="-evil", impl_effort="-bogus",
+                         muse_model=PROJECT)
+        code, _, err = self.spawn(["impl-a", "--kind", "muse"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertNotIn("-evil", call)
+        self.assertNotIn("-bogus", call)
+        self.assertEqual(call[call.index("--model") + 1], PROJECT)
+        self.assertEqual(
+            call[call.index("--reasoning-effort") + 1], "high")
+        rec = self.read_ledger()["lanes"]["impl-a"]
+        self.assertEqual(rec["model"], PROJECT)
+        self.assertNotIn("effort", rec)
+
+    def test_blank_role_values_fall_through(self):
+        self.role_ledger(impl_model="  ", impl_effort=" ",
+                         muse_model=PROJECT)
+        code, _, err = self.spawn(["impl-a", "--kind", "muse"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertNotIn(" ", call)
+        self.assertEqual(call[call.index("--model") + 1], PROJECT)
+        self.assertEqual(
+            call[call.index("--reasoning-effort") + 1], "high")
+
+
+class UnknownKindGating(RoleDefaultsBase):
+    def test_unknown_kind_gets_no_role_fill(self):
+        self.role_ledger()
+        code, _, err = self.spawn(["impl-a", "--kind", "bogus"])
+        self.assertEqual(code, 0, err)
+        call = self.start_call()
+        self.assertNotIn(IMPL, call)
+        self.assertNotIn("--model", call)
+        self.assertNotIn("--thinking", call)
+        rec = self.read_ledger()["lanes"]["impl-a"]
+        self.assertNotIn("model", rec)
+        self.assertNotIn("effort", rec)
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()
