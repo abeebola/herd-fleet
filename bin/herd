@@ -225,10 +225,13 @@ def _with_flag(args, flag, value):
 # vs --reasoning-effort), and the effective pair must collapse every
 # spelling to exactly one trailing native pair, never duplicate.
 def _with_any_flag(args, flags, value):
+    # HERD-FLEET: --flag=value tokens collapse like space pairs.
     out, i = [], 0
     while i < len(args):
         if args[i] in flags:
             i += 2 if i + 1 < len(args) and not args[i + 1].startswith("-") else 1
+        elif any(args[i].startswith(f + "=") for f in flags):
+            i += 1
         else:
             out.append(args[i])
             i += 1
@@ -249,9 +252,13 @@ def _extras_effort(args, kind):
                        and "model_reasoning_effort=" in a)
                    for a in args)
     if kind in ("muse", "claude", "pi"):
-        # HERD-FLEET: every alias spelling counts as an extras effort.
+        # HERD-FLEET: every alias spelling counts as an extras effort,
+        # space-separated or --flag=value form.
         return any(a in args for a in
-                   ("--thinking", "--effort", "--reasoning-effort"))
+                   ("--thinking", "--effort", "--reasoning-effort")) \
+            or any(a.startswith(f + "=") for a in args
+                   for f in ("--thinking", "--effort",
+                             "--reasoning-effort"))
     return False
 
 
@@ -265,6 +272,9 @@ def _extras_effort_value(args, kind):
     for j, a in enumerate(args):
         if a in flags and j + 1 < len(args):
             found = args[j + 1]
+        elif any(a.startswith(f + "=") for f in flags):
+            # HERD-FLEET: --flag=value form carries its value inline.
+            found = a.split("=", 1)[1]
         elif kind == "codex" and a in ("-c", "--config") \
                 and j + 1 < len(args) \
                 and args[j + 1].startswith("model_reasoning_effort="):
@@ -279,7 +289,10 @@ def _extras_effort_value(args, kind):
 
 def _with_codex_effort(args, value):
     # HERD-FLEET: strip the baked/extras effort pair in -c, --config
-    # pair, and --config=<pair> forms; other -c pairs stay.
+    # pair, --config=<pair>, and bare-pair forms; other -c pairs stay.
+    # A bare pair token reaching the loop top has no -c before it
+    # (paired values are consumed with their flag above), so drop it
+    # instead of letting it ride as a stray positional prompt.
     out, i = [], 0
     while i < len(args):
         if args[i] in ("-c", "--config") and i + 1 < len(args) \
@@ -287,6 +300,8 @@ def _with_codex_effort(args, value):
             i += 2
         elif args[i].startswith("--config=") \
                 and "model_reasoning_effort=" in args[i]:
+            i += 1
+        elif args[i].startswith("model_reasoning_effort="):
             i += 1
         else:
             out.append(args[i])
@@ -517,6 +532,9 @@ def _extras_model(args):
     for j, a in enumerate(args or []):
         if a in ("--model", "-m") and j + 1 < len(args):
             found = args[j + 1]
+        elif a.startswith(("--model=", "-m=")):
+            # HERD-FLEET: --flag=value form carries its value inline.
+            found = a.split("=", 1)[1]
     return _clean_model(found)
 
 
@@ -1381,14 +1399,16 @@ def cmd_spawn(argv):
                            or machine_model("pi_model"))
     if spawn_effort is None and known_kind:
         spawn_effort = _role_value(lane, "effort")
-    # HERD-FLEET: an extras effort flag beats recorded/role fills;
-    # a parse-time explicit effort still wins. The effective value
-    # (explicit, extras, recorded, or role) is applied through the
-    # replace helpers below, collapsing baked+extras pairs to one.
+    # HERD-FLEET: a NEW extras effort flag beats recorded/role fills;
+    # a parse-time explicit effort still wins. Restored old extras
+    # (reclaim without --) keep recorded-effort precedence, exactly
+    # like the model fill above — the replace helpers below still
+    # collapse the restored pair to the recorded value. The effective
+    # value is applied through those helpers, collapsing pairs to one.
     if not explicit_effort and known_kind \
-            and _extras_effort(extra, kind) \
-            and _extras_effort_value(extra, kind) is not None:
-        spawn_effort = _extras_effort_value(extra, kind)
+            and _extras_effort(new_extras, kind) \
+            and _extras_effort_value(new_extras, kind) is not None:
+        spawn_effort = _extras_effort_value(new_extras, kind)
     kargs = KIND_ARGS.get(kind, []) + list(extra)
     if kind == "muse":
         # The muse route replaces any baked/extra --model or effort pair
