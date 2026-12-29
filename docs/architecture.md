@@ -22,9 +22,9 @@ A corrupt ledger is moved aside to `ledger.json.corrupt`, never silently
 rebuilt (`bin/herd:292`). Herd refuses to create a ledger in the home
 directory (`bin/herd:265`).
 
-Siblings: `.herd/brief-<lane>.md` holds the last non-review prompt
-(`bin/herd:1674`). `.herd/findings-<lane>-N.json` holds review output
-(`bin/herd:1684`). `.herd/ops.json` remembers the last effective ops
+Siblings: `.herd/briefs/brief-<lane>.md` holds the last non-review prompt
+(`bin/herd:1889`). `.herd/findings/findings-<lane>-N.json` holds review output
+(`bin/herd:1901`). `.herd/ops.json` remembers the last effective ops
 launch per ops name, never the ledger (`bin/herd:334`). First spawn in a
 git project appends `.herd/` to `.gitignore` (`bin/herd:835`).
 

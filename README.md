@@ -71,7 +71,7 @@ The loop the orchestrator runs per delegated task looks like this:
 herd spawn <lane> --kind muse [--worktree]   # one tab per lane; --worktree gives it a branch too
 herd send  <lane> --file prompt.md           # the brief: spec plus acceptance, never a method
 herd watch <lane> --timeout 1200             # wait for the lane's done-token (its finished signal) in the background
-herd triage <project>/.herd/findings-<lane>-N.json --backlog <file>  # blocking findings go back, rest filed away
+herd triage <project>/.herd/findings/findings-<lane>-N.json --backlog <file>  # blocking findings go back, rest filed away
 herd land  <lane>                            # merge-mode landing (a no-op note in scratch/pr — see below)
 herd close <lane>                            # retire the tab and worktree
 ```
