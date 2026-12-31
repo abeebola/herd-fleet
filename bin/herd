@@ -151,15 +151,15 @@ KIND_ARGS = {
 }
 
 # HERD-FLEET: muse model defaults. Every muse lane and the orchestrator
-# default to the Spark contributor model, overridable per project with
+# default to the Ember model, overridable per project with
 # `herd set muse_model <id>` (ledger top-level key). An explicit Wonder
 # route still pins contributor mode explicitly (--contributor-mode on),
 # because plain Wonder follows the saved contributor_mode_enabled setting
-# instead of the fleet default. An explicit spawn/ops --model always
-# replaces the default route wholesale.
+# instead of the fleet default; Ember needs no contributor pin. An
+# explicit spawn/ops --model always replaces the default route wholesale.
 MUSE_WONDER_MODEL = "muse-wonder-1.0"
-MUSE_IMPL_MODEL = "muse-spark-1.3-contributor"
-MUSE_DEFAULT_MODEL = MUSE_IMPL_MODEL
+MUSE_EMBER_MODEL = "muse-ember-1.1"
+MUSE_DEFAULT_MODEL = MUSE_EMBER_MODEL
 # Orchestrator-only default: the ops pane does the hardest reasoning
 # (routing, triage, review arbitration, deadlock diagnosis) and launches
 # at xhigh. Lane defaults stay on KIND_ARGS["muse"] (high); only cmd_ops
@@ -200,7 +200,7 @@ def _role_value(lane, suffix):
 
 def muse_lane_model(lane):
     """Default muse model for a lane: the role model when the project
-    pins one, else Spark contributor for every lane."""
+    pins one, else Ember for every lane."""
     # HERD-FLEET: _role_value resolves _clean_model/load at call time.
     return _role_value(lane, "model") or MUSE_DEFAULT_MODEL
 
@@ -1889,7 +1889,7 @@ def cmd_ops(argv):
     kargs = list(KIND_ARGS.get(kind, []))
     model_req = None
     if kind == "muse":
-        # Orchestrator default: ledger muse_model, else Spark contributor,
+        # Orchestrator default: ledger muse_model, else Ember,
         # at xhigh effort (this branch upgrades the baked KIND_ARGS high;
         # KIND_ARGS itself stays high for lanes). An explicit
         # --reasoning-effort wins outright (replace, never duplicate);
