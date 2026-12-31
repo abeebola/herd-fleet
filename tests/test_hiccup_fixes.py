@@ -41,7 +41,7 @@ class SpawnHiccups(HerdBase):
             ("live_agents", lambda: {}),
             ("pretrust", lambda *_: None),
             ("read_pane", lambda *_args, **_kwargs:
-             "muse-spark-1.3-contributor muse-spark-1.2 "
+             "muse-ember-1.1 muse-spark-1.2 "
              "muse-wonder-1.0 deepseek-flash"),
         ]:
             patcher = mock.patch.object(self.herd, name, replacement)
@@ -137,7 +137,7 @@ class SpawnHiccups(HerdBase):
 
     def test_muse_spawn_verifies_banner_model(self):
         with mock.patch.object(self.herd, "read_pane",
-                               lambda *_a, **_k: "muse-spark-1.3-contributor"):
+                               lambda *_a, **_k: "muse-ember-1.1"):
             code, out, err = self.spawn(["impl-a", "--kind", "muse"])
         self.assertEqual(code, 0, err)
         self.assertTrue(json.loads(out)["model_verified"])
@@ -146,7 +146,7 @@ class SpawnHiccups(HerdBase):
         with mock.patch.object(self.herd, "read_pane",
                                return_value="muse-wonder-1.0 ready"):
             self.assertFalse(self.herd.verify_model_banner(
-                "lane", "muse-spark-1.3-contributor", deadline_s=1))
+                "lane", "muse-ember-1.1", deadline_s=1))
 
     def test_banner_check_none_without_model(self):
         with mock.patch.object(self.herd, "read_pane",
@@ -187,44 +187,44 @@ class SpawnHiccups(HerdBase):
         self.assertEqual(result["model"], "deepseek/deepseek-flash")
         self.assertTrue(result["model_verified"])
 
-    def test_muse_impl_lane_defaults_to_spark_contributor(self):
+    def test_muse_impl_lane_defaults_to_ember(self):
         code, out, err = self.spawn(["impl-owner-a", "--kind", "muse"])
         self.assertEqual(code, 0, err)
         call = self.start_call()
         self.assertEqual(call.count("--model"), 1)
         self.assertEqual(call[call.index("--model") + 1],
-                         "muse-spark-1.3-contributor")
+                         "muse-ember-1.1")
         self.assertEqual(call[call.index("--reasoning-effort") + 1], "high")
         self.assertNotIn("--contributor-mode", call)
         result = json.loads(out)
-        self.assertEqual(result["model"], "muse-spark-1.3-contributor")
+        self.assertEqual(result["model"], "muse-ember-1.1")
         self.assertEqual(self.read_ledger()["lanes"]["impl-owner-a"]["model"],
-                         "muse-spark-1.3-contributor")
+                         "muse-ember-1.1")
 
-    def test_muse_fix_lane_also_defaults_to_spark_contributor(self):
+    def test_muse_fix_lane_also_defaults_to_ember(self):
         code, out, err = self.spawn(["fix-round-1", "--kind", "muse"])
         self.assertEqual(code, 0, err)
         call = self.start_call()
         self.assertEqual(call[call.index("--model") + 1],
-                         "muse-spark-1.3-contributor")
+                         "muse-ember-1.1")
 
-    def test_muse_review_lane_defaults_to_spark_contributor(self):
+    def test_muse_review_lane_defaults_to_ember(self):
         code, out, err = self.spawn(["review-a", "--kind", "muse"])
         self.assertEqual(code, 0, err)
         call = self.start_call()
         self.assertEqual(call.count("--model"), 1)
         self.assertEqual(call[call.index("--model") + 1],
-                         "muse-spark-1.3-contributor")
+                         "muse-ember-1.1")
         self.assertNotIn("--contributor-mode", call)
         self.assertEqual(json.loads(out)["model"],
-                         "muse-spark-1.3-contributor")
+                         "muse-ember-1.1")
 
-    def test_muse_non_impl_lane_defaults_to_spark(self):
+    def test_muse_non_impl_lane_defaults_to_ember(self):
         code, out, err = self.spawn(["scout-a", "--kind", "muse"])
         self.assertEqual(code, 0, err)
         call = self.start_call()
         self.assertEqual(call[call.index("--model") + 1],
-                         "muse-spark-1.3-contributor")
+                         "muse-ember-1.1")
 
     def test_muse_model_and_effort_overrides_replace_defaults(self):
         code, out, err = self.spawn(
@@ -405,7 +405,7 @@ class SpawnReclaim(HerdBase):
             ("live_agents", lambda: {}),
             ("pretrust", lambda *_: None),
             ("read_pane", lambda *_args, **_kwargs:
-             "muse-spark-1.3-contributor muse-spark-1.2 "
+             "muse-ember-1.1 muse-spark-1.2 "
              "muse-wonder-1.0 deepseek-flash"),
         ]:
             patcher = mock.patch.object(self.herd, name, replacement)
@@ -484,7 +484,7 @@ class SpawnReclaim(HerdBase):
         self.assertIn("--verbose", call)
 
     def test_reclaim_muse_effort_override_reuses_recorded_model(self):
-        self.write_lane(kind="muse", model="muse-spark-1.3-contributor",
+        self.write_lane(kind="muse", model="muse-ember-1.1",
                         effort="low", extra=[])
         self.expose_tab()
         code, out, err = self.spawn(
@@ -493,7 +493,7 @@ class SpawnReclaim(HerdBase):
         call = self.start_call()
         self.assertEqual(call.count("--reasoning-effort"), 1)
         self.assertEqual(call[call.index("--reasoning-effort") + 1], "high")
-        self.assertIn("muse-spark-1.3-contributor", call)
+        self.assertIn("muse-ember-1.1", call)
         rec = self.read_ledger()["lanes"]["lane"]
         self.assertEqual(rec["effort"], "high")
 

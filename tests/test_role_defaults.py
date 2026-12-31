@@ -21,7 +21,7 @@ PROJECT = "prov/project-model"
 MACHINE = "prov/machine-model"
 # Every candidate's banner tokens, so verify_model_banner resolves.
 BANNER = ("prov impl-model review-model explicit-model remembered-model "
-          "project-model machine-model muse-model spark contributor ready")
+          "project-model machine-model muse-model muse-ember-1.1 ready")
 
 
 class RoleDefaultsBase(HerdBase):

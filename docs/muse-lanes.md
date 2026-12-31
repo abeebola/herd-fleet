@@ -14,8 +14,8 @@ Every muse lane and the orchestrator default to the same model:
 
 | Who | Default model | Notes |
 |---|---|---|
-| Orchestrator (`herd ops`) | `muse-spark-1.3-contributor` | Effort `xhigh`. No `--contributor-mode` flag needed. |
-| All lanes (`impl-*`, `frontend*`, `fix-*`, `review-*`, `scout-*`, …) | `muse-spark-1.3-contributor` | One default for every lane. |
+| Orchestrator (`herd ops`) | `muse-ember-1.1` | Effort `xhigh`. No `--contributor-mode` flag needed. |
+| All lanes (`impl-*`, `frontend*`, `fix-*`, `review-*`, `scout-*`, …) | `muse-ember-1.1` | One default for every lane. |
 
 Project override: `herd set muse_model <id>` stores a ledger `muse_model` default (next to `ship_mode`) used by `herd ops`/`herd spawn`; `--model` still wins.
 
@@ -27,7 +27,7 @@ Override any of them per launch: `herd spawn <lane> --kind muse
 --model <id> [--reasoning-effort <tier>]`, or `herd ops --model <id>
 [--reasoning-effort <tier>]`. The override replaces the default pair
 outright (never a duplicate flag); the effective model is recorded in the
-ledger and the spawn output. Fix rounds keep Spark because they are sent
+ledger and the spawn output. Fix rounds keep Ember because they are sent
 to the existing implementing lane (or spawned under a `fix-*` name).
 
 Other verified-useful `muse` surfaces for lanes and the orchestrator:

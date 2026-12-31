@@ -15,7 +15,7 @@ from test_worktree_profile_and_land import HerdBase
 
 # Pane text covering every default/override model the suite starts, so the
 # advisory banner check resolves on the first poll instead of timing out.
-_VERIFY_BANNER = ("muse-spark-1.3-contributor muse-spark-1.2 "
+_VERIFY_BANNER = ("muse-ember-1.1 muse-spark-1.2 "
                   "muse-wonder-1.0 deepseek-flash")
 
 
@@ -67,11 +67,11 @@ class OpsTests(HerdBase):
         # Per-project identity: the agent is named for this project, not
         # the global "ops" (two same-basename projects must not collide).
         self.assertEqual(call[2], self.herd.ops_agent_name())
-        # Orchestrator default: spark contributor, xhigh effort. An explicit
-        # Wonder route pins contributor mode; the Spark default needs no flag.
+        # Orchestrator default: Ember, xhigh effort. An explicit
+        # Wonder route pins contributor mode; the Ember default needs no flag.
         self.assertEqual(call.count("--model"), 1)
         self.assertEqual(call[call.index("--model") + 1],
-                         "muse-spark-1.3-contributor")
+                         "muse-ember-1.1")
         self.assertNotIn("--contributor-mode", call)
         self.assertEqual(call.count("--reasoning-effort"), 1)
         self.assertEqual(call[call.index("--reasoning-effort") + 1], "xhigh")
@@ -704,12 +704,12 @@ class OpsRestartRecoveryTests(HerdBase):
         self.assertEqual(code, 0, err)
         self.restart()
         code, _, err = self.ops(
-            ["--name", "custom", "--model", "muse-spark-1.3-contributor",
+            ["--name", "custom", "--model", "muse-ember-1.1",
              "--", "--fresh", "1"])
         self.assertEqual(code, 0, err)
         call = self.start_call()
         self.assertEqual(call[call.index("--model") + 1],
-                         "muse-spark-1.3-contributor")
+                         "muse-ember-1.1")
         self.assertNotIn("--contributor-mode", call)
         self.assertIn("--fresh", call)
 
